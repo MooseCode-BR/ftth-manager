@@ -29,7 +29,7 @@ import { Dialog } from '@capacitor/dialog';
 // Biblioteca de ícones SVG modernos e leves utilizados em toda a interface
 import {
     Box, Scissors, User, ArrowRightLeft, X, Search, MapPin, Info, Tag,
-    PenTool, RefreshCw, Check
+    PenTool, RefreshCw, Check, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import LoadingFiber from '../../components/loadingfiber';
 
@@ -85,6 +85,8 @@ import AreaModal from '../../components/modals/AreaModal'; // Novo modal de Áre
 import DetailPanel from '../DetailPanel'; // Painel lateral de detalhes
 import { LoadScreen } from '../../components/LoadScreen';
 import { InitialSplashScreen } from '../../components/InitialSplashScreen';
+import { ModalPortal, hasOpenModals, useBackHandler } from '../../components/ModalPortal';
+import { DS, cn } from '../../theme/designSystem';
 import InstallPwaPopup from '../../components/InstallPwaPopup';
 import TagsFilterPanel from '../../components/TagsFilterPanel';
 import ProjectTagsModal from '../../components/modals/ProjectTagsModal';
@@ -279,6 +281,8 @@ const App = () => {
     // --- ESTADOS DE INTERFACE ---
     const [pendingConn, setPendingConn] = useState(null); //Conexao pendente
     const [detailId, setDetailId] = useState(null);
+    const [rightDrawerId, setRightDrawerId] = useState(null); // Mantém Cabo/POP/CTO/CEO/Torre montado durante a animação de saída pela direita
+    const [isNodePanelMaximized, setIsNodePanelMaximized] = useState(false); // Expande lateralmente POP/CTO/CEO/Torre no desktop
 
     const [modalConfig, setModalConfig] = useState(null); //Define se o creationModal está trabalhando com nós, cabos ou itens
     const [editModalConfig, setEditModalConfig] = useState(null); //Define se o modal de edição está trabalhando com nós, cabos ou itens
@@ -1049,9 +1053,10 @@ const App = () => {
         return () => clearTimeout(timer);
     }, [searchTerm, searchMode, visibleItems]);
 
-    // Atalhos de teclado
+    // Atalhos de teclado (desativados automaticamente quando há qualquer modal em primeiro plano)
     useEffect(() => {
         const handleKeyDown = (e) => {
+            if (hasOpenModals()) return;
             // Verificação de segurança para inputs (para não atrapalhar digitação)
             const activeTag = document.activeElement.tagName;
             const isEditable = document.activeElement.isContentEditable;
@@ -1424,7 +1429,7 @@ const App = () => {
     // 1. Clique no Fundo do Mapa (Adicionar Nó)
     const handleMapBgClick = (latlng) => {
         if (!latlng) {
-            setDetailId(null);
+            // Mantém drawers laterais (Cabo, POP, CTO, CEO, Torre, Poste, Objeto, Área) persistentes ao clicar no mapa (fecham apenas pelo botão X)
             return;
         }
         if (interactionMode === 'ADD_NODE' && nodeTypeToAdd) {
@@ -4431,6 +4436,54 @@ const App = () => {
         return () => clearTimeout(timer);
     }, [user, isLoading]);
 
+    // Sincroniza o drawer lateral direito (Cabo, Poste, Objeto, Área, POP, CTO, CEO e Torre) com abertura da direita para a esquerda
+    const detailedItem = detailId ? items.find((i) => i.id === detailId) : null;
+    const isFixedWidthDrawerOpen = Boolean(
+        detailedItem && !detailedItem._readOnly && ['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)
+    );
+    const isNodeDrawerOpen = Boolean(
+        detailedItem && !detailedItem._readOnly && !['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)
+    );
+    const isRightDrawerOpen = isFixedWidthDrawerOpen || isNodeDrawerOpen;
+
+    useEffect(() => {
+        if (isRightDrawerOpen && detailedItem?.id) {
+            setRightDrawerId(detailedItem.id);
+            // Cabos, Postes, Objetos e Áreas nunca ficam maximizados (sempre fixos à direita)
+            if (['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)) {
+                setIsNodePanelMaximized(false);
+            }
+            return;
+        }
+        if (!rightDrawerId) return;
+        const timer = setTimeout(() => {
+            setRightDrawerId(null);
+            setIsNodePanelMaximized(false);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [isRightDrawerOpen, detailedItem?.id, detailedItem?.type, rightDrawerId]);
+
+    // Botão Voltar nativo (smartphone/PC) fecha drawers e painéis na ordem LIFO
+    useBackHandler(isProjectManagerOpen, () => setIsProjectManagerOpen(false));
+    useBackHandler(isFilterPanelOpen, () => setIsFilterPanelOpen(false));
+    useBackHandler(isRightDrawerOpen, () => {
+        setDetailId(null);
+        setPendingConn(null);
+    });
+
+    // Fecha o painel de nó maximizado ao pressionar ESC (quando não houver sub-modal aberto na frente)
+    useEffect(() => {
+        if (!isNodeDrawerOpen || !isNodePanelMaximized) return;
+        const handleEsc = (e) => {
+            if (hasOpenModals()) return;
+            if (e.key === 'Escape') {
+                setIsNodePanelMaximized(false);
+            }
+        };
+        window.addEventListener('keydown', handleEsc);
+        return () => window.removeEventListener('keydown', handleEsc);
+    }, [isNodeDrawerOpen, isNodePanelMaximized]);
+
     // --- 1. TELA DE BOOT INICIAL (ESTILO INSTAGRAM — MODO ESCURO FIXO) ---
     if (authLoading || !splashMinTimeElapsed) {
         return <InitialSplashScreen />;
@@ -4575,14 +4628,18 @@ const App = () => {
             />
 
             {/* --- SUB-MODAL DE GERENCIAMENTO DE TAGS POR PROJETO --- */}
-            <ProjectTagsModal
-                isOpen={tagManagementProject !== null}
-                onClose={() => setTagManagementProject(null)}
-                project={tagManagementProject}
-                projectTags={projectTags}
-                onSaveTag={handleSaveSingleProjectTag}
-                onDeleteTag={handleDeleteProjectTag}
-            />
+            {tagManagementProject !== null && (
+                <ModalPortal isOpen={true} onClose={() => setTagManagementProject(null)}>
+                    <ProjectTagsModal
+                        isOpen={true}
+                        onClose={() => setTagManagementProject(null)}
+                        project={tagManagementProject}
+                        projectTags={projectTags}
+                        onSaveTag={handleSaveSingleProjectTag}
+                        onDeleteTag={handleDeleteProjectTag}
+                    />
+                </ModalPortal>
+            )}
 
             {/* 1. ÁREA PRINCIPAL (MAPA) - Ocupa toda a tela (z-0) */}
             <div className="flex-1 relative flex flex-col overflow-hidden">
@@ -4637,15 +4694,18 @@ const App = () => {
                                 setInteractionMode('SELECT');
                             }}
                             isLeftPanelOpen={isProjectManagerOpen}
+                            isRightPanelOpen={isRightDrawerOpen && !isNodePanelMaximized}
 
                         />
                     </div>
                 </div>
 
-                {/* CAMADA DE CONTROLES FLUTUANTES (Empurrada para a direita quando o modal de projetos está aberto no desktop) */}
+                {/* CAMADA DE CONTROLES FLUTUANTES (Empurrada pela esquerda com Projetos e pela direita com o Drawer Direito no desktop) */}
                 <div
-                    className={`absolute inset-y-0 right-0 z-[40] pointer-events-none transition-[left] duration-300 ease-in-out ${
+                    className={`absolute inset-y-0 z-[40] pointer-events-none transition-[left,right] duration-300 ease-in-out ${
                         isProjectManagerOpen ? 'left-0 md:left-[23rem]' : 'left-0'
+                    } ${
+                        isRightDrawerOpen && !isNodePanelMaximized ? 'right-0 md:right-[24rem]' : 'right-0'
                     }`}
                 >
 
@@ -4840,71 +4900,77 @@ const App = () => {
                 </div>
 
                 {/* 5. SETTINGS MODAL (Novo Centralizador) */}
-                <SettingsModal
-                    isOpen={isSettingsOpen}
-                    onClose={() => setIsSettingsOpen(false)}
-                    onExportKML={() => {
-                        setIsKMLExportModalOpen(true);
-                    }}
-                    onImportKML={() => {
-                        if (!activeProjectGuard()) {
-                            setIsSettingsOpen(false);
-                            return;
-                        }
-                        setIsSettingsOpen(false);
-                        fileInputRef.current.click();
-                    }}
-                    onBackup={() => {
-                        setIsBackupModalOpen(true);
-                    }}
-                    onRestore={() => {
-                        backupInputRef.current.click();
-                    }}
-                    onOpenNodeColors={() => { setNodeColorsModalOpen(true); }}
-                    onOpenCableColors={() => { setStandardsModalOpen(true); }}
-                    onOpenReport={() => { setReportOpen(true); }}
-                    onManageProjects={() => { setIsProjectManagerOpen(true); }}
-                />
+                {isSettingsOpen && (
+                    <ModalPortal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)}>
+                        <SettingsModal
+                            isOpen={isSettingsOpen}
+                            onClose={() => setIsSettingsOpen(false)}
+                            onExportKML={() => {
+                                setIsKMLExportModalOpen(true);
+                            }}
+                            onImportKML={() => {
+                                if (!activeProjectGuard()) {
+                                    setIsSettingsOpen(false);
+                                    return;
+                                }
+                                setIsSettingsOpen(false);
+                                fileInputRef.current.click();
+                            }}
+                            onBackup={() => {
+                                setIsBackupModalOpen(true);
+                            }}
+                            onRestore={() => {
+                                backupInputRef.current.click();
+                            }}
+                            onOpenNodeColors={() => { setNodeColorsModalOpen(true); }}
+                            onOpenCableColors={() => { setStandardsModalOpen(true); }}
+                            onOpenReport={() => { setReportOpen(true); }}
+                            onManageProjects={() => { setIsProjectManagerOpen(true); }}
+                        />
+                    </ModalPortal>
+                )}
 
-                {/* Painel de Detalhes (Lógica existente) */}
-                {detailId && (() => {
-                    const detailedItem = items.find(i => i.id === detailId);
-                    if (!detailedItem) return null;
-                    // GUARD: Bloqueia detail panel para itens de projetos restritos
-                    if (detailedItem._readOnly) {
-                        setDetailId(null);
-                        return null;
-                    }
-                    if (detailedItem.type === 'POST' || detailedItem.type === 'OBJECT' || detailedItem.type === 'AREA') {
-                        return (
-                            <GenericModal
-                                item={detailedItem}
-                                items={items}
-                                onClose={() => setDetailId(null)}
-                                onSave={(updatedItem) => saveItem(updatedItem)}
-                                onDelete={(id) => {
-                                    deleteItem(id);
-                                    setDetailId(null);
-                                }}
-                                onOpenPhotos={(item) => setPhotoModalData(item)}
-                                onConfirmRequest={openConfirm}
-                                onAlertRequest={openAlert}
-                            />
-                        );
-                    }
-                    return (
-                        <div className="fixed inset-0 bg-white dark:bg-gray-800 z-50 flex flex-col transition-transform overflow-hidden">
+                {/* Painel Lateral Direito unificado (Cabos, POP, CTO, CEO e Torre):
+                    - Abre da direita para a esquerda em todas as telas
+                    - Em POP/CTO/CEO/Torre no desktop, exibe alça lateral esquerda para maximizar/restaurar lateralmente */}
+                <div
+                    className={cn(
+                        DS.drawer.right,
+                        isNodeDrawerOpen && isNodePanelMaximized ? DS.drawer.rightMaximized : DS.drawer.rightDocked,
+                        isRightDrawerOpen ? DS.drawer.rightOpen : DS.drawer.rightClosed
+                    )}
+                >
+                    {/* Alça centralizada verticalmente na borda esquerda (apenas desktop + POP/CTO/CEO/Torre) */}
+                    {isNodeDrawerOpen && (
+                        <button
+                            type="button"
+                            onClick={() => setIsNodePanelMaximized((prev) => !prev)}
+                            className={cn(
+                                DS.drawer.expandHandle,
+                                isNodePanelMaximized ? 'left-1.5' : '-left-3.5'
+                            )}
+                            title={isNodePanelMaximized ? 'Restaurar painel lateral' : 'Maximizar painel'}
+                            aria-label={isNodePanelMaximized ? 'Restaurar painel lateral' : 'Maximizar painel'}
+                        >
+                            {isNodePanelMaximized ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+                        </button>
+                    )}
+
+                    <div className="flex-1 flex flex-col w-full h-full overflow-hidden">
+                        {rightDrawerId && (
                             <DetailPanel
-                                // onOTDR={handleOTDR}
-                                itemId={detailId}
+                                itemId={rightDrawerId}
+                                isMaximized={isNodePanelMaximized}
                                 items={items}
                                 connections={connections}
                                 portLabels={portLabels}
                                 signalNames={signalNames}
                                 setConnections={setConnections}
                                 setItems={setItems}
-                                /*setPortLabels={setPortLabels}*/
-                                close={() => setDetailId(null)}
+                                close={() => {
+                                    setDetailId(null);
+                                    setPendingConn(null);
+                                }}
                                 openAddModal={setModalConfig}
                                 onEditRequest={renameItem}
                                 onGenericEditRequest={openEditModal}
@@ -4924,9 +4990,16 @@ const App = () => {
                                 onAddSlotRequest={(item, type) => { const nextIndex = type === 'OLT' ? (item.interfaces?.length || 0) : (item.cards?.length || 0); setSlotModalConfig({ item, type, nextIndex }); }}
                                 onSplitCable={splitCable}
                                 onTraceRequest={handleTraceSignal}
-                                onOpenNotes={(item) => setNotesModalConfig({ itemId: item.id, title: `Nota: ${item.name}`, initialNotes: item.notes, onSave: (newText) => { saveItem({ ...item, notes: newText }); setNotesModalConfig(null); }, onClose: () => setNotesModalConfig(null) })} />
-                        </div>
-                    );
+                                onOpenNotes={(item) => setNotesModalConfig({ itemId: item.id, title: `Nota: ${item.name}`, initialNotes: item.notes, onSave: (newText) => { saveItem({ ...item, notes: newText }); setNotesModalConfig(null); }, onClose: () => setNotesModalConfig(null) })}
+                            />
+                        )}
+                    </div>
+                </div>
+
+                {/* Guard para itens de projetos restritos */}
+                {detailId && detailedItem?._readOnly && (() => {
+                    setDetailId(null);
+                    return null;
                 })()}
 
                 {/* 6. MODAIS EXISTENTES E INPUTS INVISÍVEIS */}
@@ -4946,138 +5019,212 @@ const App = () => {
                     </div>
                 )}
 
-                {/* Modais de Lógica */}
-                {/* Renderização do ItemModal (Criar) */}
-                {modalConfig && (
-                    <ItemModal
-                        mode="create"
-                        config={modalConfig}
-                        standards={cableColorStandards}
-                        nodeColorSettings={nodeColorSettings}
-                        favoriteColors={favoriteColors}
-                        availableTags={Object.values(projectTags).filter(t => {
-                            let targetProjId = activeProjectId;
+                {/* Modais de Lógica (sempre em primeiro plano via ModalPortal + pilha global de teclado) */}
+                {/* Renderização do ItemModal (Criar) — RightSubDrawer sempre montado para slide-out suave */}
+                <ItemModal
+                    isOpen={Boolean(modalConfig)}
+                    mode="create"
+                    config={modalConfig}
+                    standards={cableColorStandards}
+                    nodeColorSettings={nodeColorSettings}
+                    favoriteColors={favoriteColors}
+                    availableTags={modalConfig ? Object.values(projectTags).filter(t => {
+                        let targetProjId = activeProjectId;
 
-                            if (modalConfig.mode === 'CABLE') {
-                                targetProjId = modalConfig.fromNode && modalConfig.fromNode._projectId;
-                            } else if (modalConfig.parentId) {
-                                const pItem = items.find(i => i.id === modalConfig.parentId);
-                                if (pItem && pItem._projectId) targetProjId = pItem._projectId;
-                            }
-
-                            const cleanTagProjectId = String(t._projectId || '').trim();
-                            const cleanTargetProjectId = String(targetProjId || '').trim();
-
-                            // --- PROTEÇÃO ANTI-FALSO POSITIVO ---
-                            // Se a tag ou o painel alvo não tiverem ID de projeto legítimo associado, 
-                            // a comparação DEVE falhar. Vazio jamais deve combinar com vazio.
-                            if (!cleanTagProjectId || !cleanTargetProjectId) return false;
-
-                            return cleanTagProjectId === cleanTargetProjectId;
-                        })}
-                        onConfirm={handleModalSubmit}
-                        onCancel={() => { setModalConfig(null); cableStartNodeRef.current = null; setCableStartNode(null); }}
-                    />
-                )}
-                {areaModalConfig && (
-                    <AreaModal
-                        key={areaModalConfig.id || 'new-area'}
-                        initialValue={areaModalConfig.defaultName}
-                        initialColor={areaModalConfig.color}
-                        initialColorOpacity={areaModalConfig.colorOpacity}
-                        initialFillColor={areaModalConfig.fillColor}
-                        initialFillOpacity={areaModalConfig.fillOpacity}
-                        initialTags={areaModalConfig.tags}
-                        availableTags={Object.values(projectTags).filter(t => {
-                            const targetId = String(areaModalConfig.projectId || activeProjectId || '').trim();
-                            const activeId = String(activeProjectId || '').trim();
-                            const pId = String(t._projectId || '').trim();
-                            return pId === targetId || pId === activeId;
-                        })}
-                        onConfirm={handleSaveArea}
-                        onCancel={() => {
-                            setAreaModalConfig(null);
-                            setPreviewAreaConfig(null);
-                        }}
-                        onLiveUpdate={(config) => setPreviewAreaConfig(prev => ({ ...areaModalConfig, ...prev, ...config }))}
-                    />
-                )}
-                {editModalConfig && <ItemModal mode="edit" {...editModalConfig} standards={cableColorStandards} nodeColorSettings={nodeColorSettings} favoriteColors={favoriteColors} onCancel={() => setEditModalConfig(null)} />}
-                {standardsModalOpen && <StandardsModal standards={cableColorStandards} onClose={() => setStandardsModalOpen(false)} onSave={(newStds) => { updateStandardsDB(newStds); setStandardsModalOpen(false); }} />}
-                {nodeColorsModalOpen &&
-                    <NodeColorsModal
-                        nodeSettings={nodeColorSettings}
-                        favoriteColors={favoriteColors}
-                        onClose={() => setNodeColorsModalOpen(false)}
-                        onSave={(settings, favorites) => { updateNodeColorsDB(settings, favorites); }}
-                    />
-                }
-                {infoModalConfig && <InfoModal {...infoModalConfig} />}
-                {confirmConfig && <ConfirmModal {...confirmConfig} onClose={() => setConfirmConfig(null)} />}
-                {alertConfig && <AlertModal {...alertConfig} />}
-                {reportOpen && (<ReportModal items={visibleItems} connections={visibleConnections} onAlertRequest={openAlert} onClose={() => setReportOpen(false)} />)}
-
-                {/* Outros Modais */}
-                {photoModalData &&
-                    <PhotoGalleryModal
-                        item={photoModalData}
-                        onClose={() => setPhotoModalData(null)}
-                        onUpload={handlePhotoUpload}
-                        onDelete={handlePhotoDelete}
-                        onBatchDelete={handleBatchPhotoDelete}
-                        uploading={uploadingPhoto}
-                    />
-                }
-                {slotModalConfig && <AddSlotModal config={slotModalConfig} onConfirm={handleAddSlotConfirm} onCancel={() => setSlotModalConfig(null)} />}
-                {splitModalData && <SplitModal data={splitModalData} onConfirm={executeSplitCable} onCancel={() => setSplitModalData(null)} />}
-                {isProfileOpen && auth.currentUser && <ProfileModal user={auth.currentUser} onClose={() => setIsProfileOpen(false)} onUpdateName={handleUpdateProfileName} onUpdatePassword={handleUpdatePassword} onDeleteAccount={handleDeleteAccountFull} onLogout={handleLogout} onUpdatePhoto={handleUpdatePhoto} onDeletePhoto={handleDeletePhoto} />}
-                {traceModalData && <TraceModal path={traceModalData} onClose={() => setTraceModalData(null)} />}
-                <BackupModal
-                    isOpen={isBackupModalOpen}
-                    onClose={() => setIsBackupModalOpen(false)}
-                    projects={myProjects}
-                    onConfirm={(selectedProjects) => {
-                        generateBackupFile(
-                            { items, connections, signalNames, portLabels, nodeColorSettings },
-                            selectedProjects
-                        );
-                        setIsBackupModalOpen(false);
-                    }}
-                />
-
-                <KMLExportModal
-                    isOpen={isKMLExportModalOpen}
-                    onClose={() => setIsKMLExportModalOpen(false)}
-                    projects={myProjects}
-                    onConfirm={async (selectedProjects) => {
-                        setIsKMLExportModalOpen(false);
-                        setIsProcessing(true);
-                        setProcessingMessage(`Gerando KML de ${selectedProjects.length} projeto(s)...`);
-                        try {
-                            await downloadKML(
-                                selectedProjects,
-                                {
-                                    items,
-                                    connections,
-                                    allProjects: [...myProjects, ...sharedProjects],
-                                    portLabels
-                                },
-                                signalNames
-                            );
-                            openAlert("Sucesso", `${selectedProjects.length} arquivo(s) KML gerado(s) com sucesso!`);
-                        } catch (e) {
-                            openAlert("Erro", "Falha ao gerar KML. Tente novamente.");
-                        } finally {
-                            setIsProcessing(false);
-                            setProcessingMessage('');
+                        if (modalConfig.mode === 'CABLE') {
+                            targetProjId = (modalConfig.fromNode && modalConfig.fromNode._projectId) || activeProjectId;
+                        } else if (modalConfig.parentId) {
+                            const pItem = items.find(i => i.id === modalConfig.parentId);
+                            if (pItem && pItem._projectId) targetProjId = pItem._projectId;
                         }
+
+                        const cleanTagProjectId = String(t._projectId || '').trim();
+                        const cleanTargetProjectId = String(targetProjId || '').trim();
+                        const cleanActiveProjectId = String(activeProjectId || '').trim();
+
+                        if (!cleanTagProjectId || (!cleanTargetProjectId && !cleanActiveProjectId)) return false;
+
+                        return cleanTagProjectId === cleanTargetProjectId || cleanTagProjectId === cleanActiveProjectId;
+                    }) : []}
+                    onConfirm={handleModalSubmit}
+                    onCancel={() => { setModalConfig(null); cableStartNodeRef.current = null; setCableStartNode(null); }}
+                />
+
+                {/* Renderização do AreaModal (Criar / Editar Área) — RightSubDrawer sempre montado */}
+                <AreaModal
+                    isOpen={Boolean(areaModalConfig)}
+                    initialValue={areaModalConfig?.defaultName}
+                    initialColor={areaModalConfig?.color}
+                    initialColorOpacity={areaModalConfig?.colorOpacity}
+                    initialFillColor={areaModalConfig?.fillColor}
+                    initialFillOpacity={areaModalConfig?.fillOpacity}
+                    initialTags={areaModalConfig?.tags}
+                    availableTags={areaModalConfig ? Object.values(projectTags).filter(t => {
+                        const targetId = String(areaModalConfig.projectId || activeProjectId || '').trim();
+                        const activeId = String(activeProjectId || '').trim();
+                        const pId = String(t._projectId || '').trim();
+                        return pId === targetId || pId === activeId;
+                    }) : []}
+                    onConfirm={handleSaveArea}
+                    onCancel={() => {
+                        setAreaModalConfig(null);
+                        setPreviewAreaConfig(null);
+                    }}
+                    onLiveUpdate={(config) => {
+                        if (!areaModalConfig) return;
+                        setPreviewAreaConfig(prev => ({ ...areaModalConfig, ...prev, ...config }));
                     }}
                 />
 
-                {duplicatesData && <DuplicatesModal conflicts={duplicatesData} onCancel={() => { setDuplicatesData(null); setTempCleanItems([]); }} onConfirm={handleDuplicatesResolved} />}
-                {importModalData && <ImportModal colors={importModalData.colors} itemCount={importModalData.items.length} onClose={() => setImportModalData(null)} onConfirm={processImportConfiguration} />}
-                {fixConnectionsData && <FixConnectionsModal items={fixConnectionsData} onClose={() => setFixConnectionsData(null)} onConfirm={saveImportedData} />}
-                {notesModalConfig && <NotesModal title={notesModalConfig.title} initialNotes={notesModalConfig.initialNotes} onSave={notesModalConfig.onSave} onClose={notesModalConfig.onClose} />}
+                {/* Renderização do ItemModal (Editar) — RightSubDrawer sempre montado */}
+                <ItemModal
+                    isOpen={Boolean(editModalConfig)}
+                    mode="edit"
+                    {...(editModalConfig || {})}
+                    standards={cableColorStandards}
+                    nodeColorSettings={nodeColorSettings}
+                    favoriteColors={favoriteColors}
+                    onCancel={() => setEditModalConfig(null)}
+                />
+                {standardsModalOpen && (
+                    <ModalPortal isOpen={standardsModalOpen} onClose={() => setStandardsModalOpen(false)}>
+                        <StandardsModal standards={cableColorStandards} onClose={() => setStandardsModalOpen(false)} onSave={(newStds) => { updateStandardsDB(newStds); setStandardsModalOpen(false); }} />
+                    </ModalPortal>
+                )}
+                {nodeColorsModalOpen && (
+                    <ModalPortal isOpen={nodeColorsModalOpen} onClose={() => setNodeColorsModalOpen(false)}>
+                        <NodeColorsModal
+                            nodeSettings={nodeColorSettings}
+                            favoriteColors={favoriteColors}
+                            onClose={() => setNodeColorsModalOpen(false)}
+                            onSave={(settings, favorites) => { updateNodeColorsDB(settings, favorites); }}
+                        />
+                    </ModalPortal>
+                )}
+                {infoModalConfig && (
+                    <ModalPortal isOpen={Boolean(infoModalConfig)} onClose={infoModalConfig.onClose || (() => setInfoModalConfig(null))}>
+                        <InfoModal {...infoModalConfig} />
+                    </ModalPortal>
+                )}
+                {confirmConfig && (
+                    <ModalPortal isOpen={Boolean(confirmConfig)} onClose={() => setConfirmConfig(null)}>
+                        <ConfirmModal {...confirmConfig} onClose={() => setConfirmConfig(null)} />
+                    </ModalPortal>
+                )}
+                {alertConfig && (
+                    <ModalPortal isOpen={Boolean(alertConfig)} onClose={alertConfig.onClose || (() => setAlertConfig(null))}>
+                        <AlertModal {...alertConfig} />
+                    </ModalPortal>
+                )}
+                {reportOpen && (
+                    <ModalPortal isOpen={reportOpen} onClose={() => setReportOpen(false)}>
+                        <ReportModal items={visibleItems} connections={visibleConnections} onAlertRequest={openAlert} onClose={() => setReportOpen(false)} />
+                    </ModalPortal>
+                )}
+
+                {/* Galeria de Fotos (Maximizada via RightSubDrawer) */}
+                <PhotoGalleryModal
+                    isOpen={Boolean(photoModalData)}
+                    item={photoModalData}
+                    onClose={() => setPhotoModalData(null)}
+                    onUpload={handlePhotoUpload}
+                    onDelete={handlePhotoDelete}
+                    onBatchDelete={handleBatchPhotoDelete}
+                    uploading={uploadingPhoto}
+                />
+                <AddSlotModal
+                    isOpen={Boolean(slotModalConfig)}
+                    config={slotModalConfig}
+                    onConfirm={handleAddSlotConfirm}
+                    onCancel={() => setSlotModalConfig(null)}
+                />
+                {splitModalData && (
+                    <ModalPortal isOpen={Boolean(splitModalData)} onClose={() => setSplitModalData(null)}>
+                        <SplitModal data={splitModalData} onConfirm={executeSplitCable} onCancel={() => setSplitModalData(null)} />
+                    </ModalPortal>
+                )}
+                {isProfileOpen && auth.currentUser && (
+                    <ModalPortal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)}>
+                        <ProfileModal user={auth.currentUser} onClose={() => setIsProfileOpen(false)} onUpdateName={handleUpdateProfileName} onUpdatePassword={handleUpdatePassword} onDeleteAccount={handleDeleteAccountFull} onLogout={handleLogout} onUpdatePhoto={handleUpdatePhoto} onDeletePhoto={handleDeletePhoto} />
+                    </ModalPortal>
+                )}
+                {traceModalData && (
+                    <ModalPortal isOpen={Boolean(traceModalData)} onClose={() => setTraceModalData(null)}>
+                        <TraceModal path={traceModalData} onClose={() => setTraceModalData(null)} />
+                    </ModalPortal>
+                )}
+                {isBackupModalOpen && (
+                    <ModalPortal isOpen={isBackupModalOpen} onClose={() => setIsBackupModalOpen(false)}>
+                        <BackupModal
+                            isOpen={isBackupModalOpen}
+                            onClose={() => setIsBackupModalOpen(false)}
+                            projects={myProjects}
+                            onConfirm={(selectedProjects) => {
+                                generateBackupFile(
+                                    { items, connections, signalNames, portLabels, nodeColorSettings },
+                                    selectedProjects
+                                );
+                                setIsBackupModalOpen(false);
+                            }}
+                        />
+                    </ModalPortal>
+                )}
+
+                {isKMLExportModalOpen && (
+                    <ModalPortal isOpen={isKMLExportModalOpen} onClose={() => setIsKMLExportModalOpen(false)}>
+                        <KMLExportModal
+                            isOpen={isKMLExportModalOpen}
+                            onClose={() => setIsKMLExportModalOpen(false)}
+                            projects={myProjects}
+                            onConfirm={async (selectedProjects) => {
+                                setIsKMLExportModalOpen(false);
+                                setIsProcessing(true);
+                                setProcessingMessage(`Gerando KML de ${selectedProjects.length} projeto(s)...`);
+                                try {
+                                    await downloadKML(
+                                        selectedProjects,
+                                        {
+                                            items,
+                                            connections,
+                                            allProjects: [...myProjects, ...sharedProjects],
+                                            portLabels
+                                        },
+                                        signalNames
+                                    );
+                                    openAlert("Sucesso", `${selectedProjects.length} arquivo(s) KML gerado(s) com sucesso!`);
+                                } catch (e) {
+                                    openAlert("Erro", "Falha ao gerar KML. Tente novamente.");
+                                } finally {
+                                    setIsProcessing(false);
+                                    setProcessingMessage('');
+                                }
+                            }}
+                        />
+                    </ModalPortal>
+                )}
+
+                {duplicatesData && (
+                    <ModalPortal isOpen={Boolean(duplicatesData)} onClose={() => { setDuplicatesData(null); setTempCleanItems([]); }}>
+                        <DuplicatesModal conflicts={duplicatesData} onCancel={() => { setDuplicatesData(null); setTempCleanItems([]); }} onConfirm={handleDuplicatesResolved} />
+                    </ModalPortal>
+                )}
+                {importModalData && (
+                    <ModalPortal isOpen={Boolean(importModalData)} onClose={() => setImportModalData(null)}>
+                        <ImportModal colors={importModalData.colors} itemCount={importModalData.items.length} onClose={() => setImportModalData(null)} onConfirm={processImportConfiguration} />
+                    </ModalPortal>
+                )}
+                {fixConnectionsData && (
+                    <ModalPortal isOpen={Boolean(fixConnectionsData)} onClose={() => setFixConnectionsData(null)}>
+                        <FixConnectionsModal items={fixConnectionsData} onClose={() => setFixConnectionsData(null)} onConfirm={saveImportedData} />
+                    </ModalPortal>
+                )}
+                <NotesModal
+                    isOpen={Boolean(notesModalConfig)}
+                    title={notesModalConfig?.title}
+                    initialNotes={notesModalConfig?.initialNotes}
+                    onSave={(newText) => notesModalConfig?.onSave?.(newText)}
+                    onClose={() => notesModalConfig?.onClose ? notesModalConfig.onClose() : setNotesModalConfig(null)}
+                />
             </div>
         </div>
     );

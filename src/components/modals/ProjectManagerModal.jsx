@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { hasOpenModals } from '../ModalPortal';
 import {
     Folder, Trash2, Eye, EyeOff, Edit3, Check, PenTool, FolderOpen, Search, Tag,
     Share2, UserCheck, Inbox, UserMinus, Users, ArrowRightLeft, AlertTriangle, ArrowDownAZ, Clock,
@@ -526,6 +527,7 @@ const ProjectManagerModal = ({
         if (!isOpen) return;
 
         const handleKeyDown = (e) => {
+            if (hasOpenModals()) return;
             const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
             if (isTyping) return;
 

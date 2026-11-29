@@ -72,6 +72,16 @@ export default defineConfig({
     })
   ],
 
+  server: {
+    proxy: {
+      '/__fb_storage': {
+        target: 'https://firebasestorage.googleapis.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/__fb_storage/, ''),
+      },
+    },
+  },
+
   build: {
     minify: 'esbuild',
     target: 'esnext',
