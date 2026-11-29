@@ -18,6 +18,7 @@ import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 import AuditInfo from '../../components/AuditInfo';
 import SignalModal from '../../components/modals/SignalModal';
+import { ModalPortal, hasOpenModals } from '../../components/ModalPortal';
 
 // ============================================================================
 // HOOK COMPARTILHADO DE ESTADO E AÇÕES DOS PAINÉIS DE DETALHE
@@ -274,47 +275,54 @@ export const RenameModal = ({ modal, onClose }) => {
     };
 
     return (
-        <div
-            className="fixed inset-0 z-[70] bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
-            onClick={(e) => {
-                if (e.target === e.currentTarget) onClose();
-            }}
-        >
-            <div className={cn(DS.modal.container, 'max-w-xs')}>
-                <div className={DS.card.accentBar} />
-                <div className="p-5">
-                    <h3 className={cn(DS.text.cardTitle, 'text-base mb-4 flex items-center gap-2')}>
-                        <Edit3 size={ICON_SIZES.sm} className="text-[var(--ds-text-accent)]" />
-                        <span>{modal.title}</span>
-                    </h3>
+        <ModalPortal isOpen={Boolean(modal)} onClose={onClose} onConfirm={save}>
+            <div
+                className="fixed inset-0 bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+                onClick={(e) => {
+                    if (e.target === e.currentTarget) onClose();
+                }}
+            >
+                <div className={cn(DS.modal.container, 'max-w-xs')}>
+                    <div className={DS.card.accentBar} />
+                    <div className="p-5">
+                        <h3 className={cn(DS.text.cardTitle, 'text-base mb-4 flex items-center gap-2')}>
+                            <Edit3 size={ICON_SIZES.sm} className="text-[var(--ds-text-accent)]" />
+                            <span>{modal.title}</span>
+                        </h3>
 
-                    <input
-                        autoFocus
-                        className={cn(DS.input.base, 'mb-5')}
-                        value={val}
-                        onChange={(e) => setVal(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && save()}
-                    />
+                        <input
+                            autoFocus
+                            className={cn(DS.input.base, 'mb-5')}
+                            value={val}
+                            onChange={(e) => setVal(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    save();
+                                }
+                            }}
+                        />
 
-                    <div className="flex justify-end gap-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className={cn(DS.button.neutral, 'py-2 px-3.5 text-xs')}
-                        >
-                            Cancelar
-                        </button>
-                        <button
-                            type="button"
-                            onClick={save}
-                            className={cn(DS.button.primary, 'py-2 px-4 text-xs')}
-                        >
-                            Salvar
-                        </button>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className={cn(DS.button.neutral, 'py-2 px-3.5 text-xs')}
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={save}
+                                className={cn(DS.button.primary, 'py-2 px-4 text-xs')}
+                            >
+                                Salvar
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
-        </div>
+        </ModalPortal>
     );
 };
 
@@ -393,6 +401,7 @@ export const DetailHeader = ({
             }
         };
         const handleKeyDown = (e) => {
+            if (hasOpenModals()) return;
             if (e.key === 'Escape') setIsMenuOpen(false);
         };
         document.addEventListener('mousedown', handleClickOutside);
@@ -497,7 +506,7 @@ export const DetailHeader = ({
                                                 className={DS.dropdown.item}
                                             >
                                                 <Edit3 size={ICON_SIZES.sm} className="text-[var(--ds-text-muted)] shrink-0" />
-                                                <span>Renomear</span>
+                                                <span>Editar</span>
                                             </button>
 
                                             <button
@@ -576,11 +585,11 @@ export const DetailHeader = ({
                                         type="button"
                                         onClick={() => onEditRequest(item.id, item.name)}
                                         className={cn(DS.button.hoverExpandBase, DS.button.hoverExpandIdle)}
-                                        title="Renomear"
-                                        aria-label="Renomear"
+                                        title="Editar"
+                                        aria-label="Editar"
                                     >
                                         <Edit3 size={ICON_SIZES.sm} className="shrink-0" />
-                                        <span className={DS.button.hoverExpandLabel}>Renomear</span>
+                                        <span className={DS.button.hoverExpandLabel}>Editar</span>
                                     </button>
 
                                     <button
@@ -692,49 +701,51 @@ export const DetailHeader = ({
                 </div>
             </div>
 
-            {/* Modal de Informações (Auditoria do Item) */}
+            {/* Modal de Informações (Auditoria do Item) — renderizado em primeiro plano via ModalPortal */}
             {isInfoModalOpen && (
-                <div
-                    className="fixed inset-0 z-[130] bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) setIsInfoModalOpen(false);
-                    }}
-                >
-                    <div className={cn(DS.modal.container, 'max-w-sm')}>
-                        <div className={DS.card.accentBar} />
-                        <div className="p-5">
-                            <div className="flex items-center justify-between gap-3 mb-4">
-                                <h3 className={cn(DS.text.cardTitle, 'text-base flex items-center gap-2')}>
-                                    <Info size={ICON_SIZES.md} className="text-[var(--ds-text-accent)]" />
-                                    <span>Informações</span>
-                                </h3>
-                                <button
-                                    type="button"
-                                    onClick={() => setIsInfoModalOpen(false)}
-                                    className={DS.button.iconSurface}
-                                    aria-label="Fechar informações"
-                                >
-                                    <X size={ICON_SIZES.sm} />
-                                </button>
-                            </div>
+                <ModalPortal isOpen={isInfoModalOpen} onClose={() => setIsInfoModalOpen(false)}>
+                    <div
+                        className="fixed inset-0 bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+                        onClick={(e) => {
+                            if (e.target === e.currentTarget) setIsInfoModalOpen(false);
+                        }}
+                    >
+                        <div className={cn(DS.modal.container, 'max-w-sm')}>
+                            <div className={DS.card.accentBar} />
+                            <div className="p-5">
+                                <div className="flex items-center justify-between gap-3 mb-4">
+                                    <h3 className={cn(DS.text.cardTitle, 'text-base flex items-center gap-2')}>
+                                        <Info size={ICON_SIZES.md} className="text-[var(--ds-text-accent)]" />
+                                        <span>Informações</span>
+                                    </h3>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsInfoModalOpen(false)}
+                                        className={DS.button.iconSurface}
+                                        aria-label="Fechar informações"
+                                    >
+                                        <X size={ICON_SIZES.sm} />
+                                    </button>
+                                </div>
 
-                            <div className="mb-3 pb-3 border-b border-[var(--ds-border-default)]">
-                                <span className={DS.text.label}>Item</span>
-                                <p className="text-sm font-bold text-[var(--ds-text-primary)] mt-0.5 break-words">
-                                    {item.name}
-                                </p>
-                            </div>
+                                <div className="mb-3 pb-3 border-b border-[var(--ds-border-default)]">
+                                    <span className={DS.text.label}>Item</span>
+                                    <p className="text-sm font-bold text-[var(--ds-text-primary)] mt-0.5 break-words">
+                                        {item.name}
+                                    </p>
+                                </div>
 
-                            <AuditInfo
-                                createdBy={item.createdBy}
-                                createdAt={item.createdAt}
-                                modifiedBy={item.modifiedBy}
-                                modifiedAt={item.modifiedAt}
-                                mode="inline"
-                            />
+                                <AuditInfo
+                                    createdBy={item.createdBy}
+                                    createdAt={item.createdAt}
+                                    modifiedBy={item.modifiedBy}
+                                    modifiedAt={item.modifiedAt}
+                                    mode="inline"
+                                />
+                            </div>
                         </div>
                     </div>
-                </div>
+                </ModalPortal>
             )}
         </>
     );
@@ -1224,13 +1235,15 @@ export const ConnectedCablesSection = ({
 export const DetailAuxModals = ({ signalModalConfig, renameModal, setRenameModal }) => (
     <>
         {signalModalConfig && (
-            <SignalModal
-                portKey={signalModalConfig.portKey}
-                initialConfig={signalModalConfig.initialConfig}
-                upstreamSignals={signalModalConfig.upstreamSignals}
-                onSave={signalModalConfig.onSave}
-                onClose={signalModalConfig.onClose}
-            />
+            <ModalPortal isOpen={Boolean(signalModalConfig)} onClose={signalModalConfig.onClose}>
+                <SignalModal
+                    portKey={signalModalConfig.portKey}
+                    initialConfig={signalModalConfig.initialConfig}
+                    upstreamSignals={signalModalConfig.upstreamSignals}
+                    onSave={signalModalConfig.onSave}
+                    onClose={signalModalConfig.onClose}
+                />
+            </ModalPortal>
         )}
         {renameModal && <RenameModal modal={renameModal} onClose={() => setRenameModal(null)} />}
     </>

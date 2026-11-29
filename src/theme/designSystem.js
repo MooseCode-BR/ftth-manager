@@ -446,7 +446,10 @@ export const DS = {
         content: 'z-10',
         header: 'z-40',
         fab: 'z-40',
-        modal: 'z-50',
+        detailPanel: 'z-50',
+        drawer: 'z-[100]',
+        dropdown: 'z-[120]',
+        modal: 'z-[1000]',
         splash: 'z-[9999]',
     },
 };
