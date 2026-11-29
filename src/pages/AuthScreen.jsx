@@ -68,6 +68,7 @@ import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 
 // Configurações Internas
 import { VERSAO } from '../config/constants';
+import { useBackHandler } from '../components/ModalPortal';
 
 // ============================================================================
 // CONSTANTES E CONTEÚDO DA LANDING PAGE
@@ -477,6 +478,12 @@ const AuthScreen = ({ unverifiedUser = null, onEmailVerified = null }) => {
             localStorage.setItem(THEME_STORAGE_KEY, 'light');
         }
     }, [isDarkMode]);
+
+    // Fecha o modal de login/cadastro da Landing Page com o botão Voltar nativo (smartphone/PC)
+    useBackHandler(
+        !isAppMode && isAuthModalOpen && !unverifiedUser && !isPasswordChangeMode,
+        () => setIsAuthModalOpen(false)
+    );
 
     // Mantém o modal aberto automaticamente quando existe usuário aguardando confirmação de e-mail
     useEffect(() => {

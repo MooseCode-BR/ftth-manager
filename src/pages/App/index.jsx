@@ -85,7 +85,7 @@ import AreaModal from '../../components/modals/AreaModal'; // Novo modal de Áre
 import DetailPanel from '../DetailPanel'; // Painel lateral de detalhes
 import { LoadScreen } from '../../components/LoadScreen';
 import { InitialSplashScreen } from '../../components/InitialSplashScreen';
-import { ModalPortal, hasOpenModals } from '../../components/ModalPortal';
+import { ModalPortal, hasOpenModals, useBackHandler } from '../../components/ModalPortal';
 import { DS, cn } from '../../theme/designSystem';
 import InstallPwaPopup from '../../components/InstallPwaPopup';
 import TagsFilterPanel from '../../components/TagsFilterPanel';
@@ -1429,11 +1429,7 @@ const App = () => {
     // 1. Clique no Fundo do Mapa (Adicionar Nó)
     const handleMapBgClick = (latlng) => {
         if (!latlng) {
-            // Mantém drawers laterais (Cabo, POP, CTO, CEO, Torre) persistentes ao clicar no mapa (fecham apenas pelo botão X)
-            const currentDetailed = detailId ? items.find((i) => i.id === detailId) : null;
-            if (!currentDetailed || ['POST', 'OBJECT', 'AREA'].includes(currentDetailed.type)) {
-                setDetailId(null);
-            }
+            // Mantém drawers laterais (Cabo, POP, CTO, CEO, Torre, Poste, Objeto, Área) persistentes ao clicar no mapa (fecham apenas pelo botão X)
             return;
         }
         if (interactionMode === 'ADD_NODE' && nodeTypeToAdd) {
@@ -4440,19 +4436,21 @@ const App = () => {
         return () => clearTimeout(timer);
     }, [user, isLoading]);
 
-    // Sincroniza o drawer lateral direito (Cabo, POP, CTO, CEO e Torre) com abertura da direita para a esquerda
+    // Sincroniza o drawer lateral direito (Cabo, Poste, Objeto, Área, POP, CTO, CEO e Torre) com abertura da direita para a esquerda
     const detailedItem = detailId ? items.find((i) => i.id === detailId) : null;
-    const isCableDrawerOpen = Boolean(detailedItem && !detailedItem._readOnly && detailedItem.type === 'CABLE');
+    const isFixedWidthDrawerOpen = Boolean(
+        detailedItem && !detailedItem._readOnly && ['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)
+    );
     const isNodeDrawerOpen = Boolean(
         detailedItem && !detailedItem._readOnly && !['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)
     );
-    const isRightDrawerOpen = isCableDrawerOpen || isNodeDrawerOpen;
+    const isRightDrawerOpen = isFixedWidthDrawerOpen || isNodeDrawerOpen;
 
     useEffect(() => {
         if (isRightDrawerOpen && detailedItem?.id) {
             setRightDrawerId(detailedItem.id);
-            // Ao trocar para um cabo, garante que não fique maximizado
-            if (detailedItem.type === 'CABLE') {
+            // Cabos, Postes, Objetos e Áreas nunca ficam maximizados (sempre fixos à direita)
+            if (['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)) {
                 setIsNodePanelMaximized(false);
             }
             return;
@@ -4464,6 +4462,14 @@ const App = () => {
         }, 300);
         return () => clearTimeout(timer);
     }, [isRightDrawerOpen, detailedItem?.id, detailedItem?.type, rightDrawerId]);
+
+    // Botão Voltar nativo (smartphone/PC) fecha drawers e painéis na ordem LIFO
+    useBackHandler(isProjectManagerOpen, () => setIsProjectManagerOpen(false));
+    useBackHandler(isFilterPanelOpen, () => setIsFilterPanelOpen(false));
+    useBackHandler(isRightDrawerOpen, () => {
+        setDetailId(null);
+        setPendingConn(null);
+    });
 
     // Fecha o painel de nó maximizado ao pressionar ESC (quando não houver sub-modal aberto na frente)
     useEffect(() => {
@@ -4990,32 +4996,9 @@ const App = () => {
                     </div>
                 </div>
 
-                {/* GenericModal (Poste, Objeto, Área) */}
-                {detailId && (() => {
-                    if (!detailedItem) return null;
-                    if (detailedItem._readOnly) {
-                        setDetailId(null);
-                        return null;
-                    }
-                    if (detailedItem.type === 'POST' || detailedItem.type === 'OBJECT' || detailedItem.type === 'AREA') {
-                        return (
-                            <ModalPortal isOpen={true} onClose={() => setDetailId(null)}>
-                                <GenericModal
-                                    item={detailedItem}
-                                    items={items}
-                                    onClose={() => setDetailId(null)}
-                                    onSave={(updatedItem) => saveItem(updatedItem)}
-                                    onDelete={(id) => {
-                                        deleteItem(id);
-                                        setDetailId(null);
-                                    }}
-                                    onOpenPhotos={(item) => setPhotoModalData(item)}
-                                    onConfirmRequest={openConfirm}
-                                    onAlertRequest={openAlert}
-                                />
-                            </ModalPortal>
-                        );
-                    }
+                {/* Guard para itens de projetos restritos */}
+                {detailId && detailedItem?._readOnly && (() => {
+                    setDetailId(null);
                     return null;
                 })()}
 
@@ -5037,79 +5020,72 @@ const App = () => {
                 )}
 
                 {/* Modais de Lógica (sempre em primeiro plano via ModalPortal + pilha global de teclado) */}
-                {/* Renderização do ItemModal (Criar) */}
-                {modalConfig && (
-                    <ModalPortal
-                        isOpen={Boolean(modalConfig)}
-                        onClose={() => { setModalConfig(null); cableStartNodeRef.current = null; setCableStartNode(null); }}
-                    >
-                        <ItemModal
-                            mode="create"
-                            config={modalConfig}
-                            standards={cableColorStandards}
-                            nodeColorSettings={nodeColorSettings}
-                            favoriteColors={favoriteColors}
-                            availableTags={Object.values(projectTags).filter(t => {
-                                let targetProjId = activeProjectId;
+                {/* Renderização do ItemModal (Criar) — RightSubDrawer sempre montado para slide-out suave */}
+                <ItemModal
+                    isOpen={Boolean(modalConfig)}
+                    mode="create"
+                    config={modalConfig}
+                    standards={cableColorStandards}
+                    nodeColorSettings={nodeColorSettings}
+                    favoriteColors={favoriteColors}
+                    availableTags={modalConfig ? Object.values(projectTags).filter(t => {
+                        let targetProjId = activeProjectId;
 
-                                if (modalConfig.mode === 'CABLE') {
-                                    targetProjId = modalConfig.fromNode && modalConfig.fromNode._projectId;
-                                } else if (modalConfig.parentId) {
-                                    const pItem = items.find(i => i.id === modalConfig.parentId);
-                                    if (pItem && pItem._projectId) targetProjId = pItem._projectId;
-                                }
+                        if (modalConfig.mode === 'CABLE') {
+                            targetProjId = (modalConfig.fromNode && modalConfig.fromNode._projectId) || activeProjectId;
+                        } else if (modalConfig.parentId) {
+                            const pItem = items.find(i => i.id === modalConfig.parentId);
+                            if (pItem && pItem._projectId) targetProjId = pItem._projectId;
+                        }
 
-                                const cleanTagProjectId = String(t._projectId || '').trim();
-                                const cleanTargetProjectId = String(targetProjId || '').trim();
+                        const cleanTagProjectId = String(t._projectId || '').trim();
+                        const cleanTargetProjectId = String(targetProjId || '').trim();
+                        const cleanActiveProjectId = String(activeProjectId || '').trim();
 
-                                // --- PROTEÇÃO ANTI-FALSO POSITIVO ---
-                                // Se a tag ou o painel alvo não tiverem ID de projeto legítimo associado, 
-                                // a comparação DEVE falhar. Vazio jamais deve combinar com vazio.
-                                if (!cleanTagProjectId || !cleanTargetProjectId) return false;
+                        if (!cleanTagProjectId || (!cleanTargetProjectId && !cleanActiveProjectId)) return false;
 
-                                return cleanTagProjectId === cleanTargetProjectId;
-                            })}
-                            onConfirm={handleModalSubmit}
-                            onCancel={() => { setModalConfig(null); cableStartNodeRef.current = null; setCableStartNode(null); }}
-                        />
-                    </ModalPortal>
-                )}
-                {areaModalConfig && (
-                    <ModalPortal
-                        isOpen={Boolean(areaModalConfig)}
-                        onClose={() => {
-                            setAreaModalConfig(null);
-                            setPreviewAreaConfig(null);
-                        }}
-                    >
-                        <AreaModal
-                            key={areaModalConfig.id || 'new-area'}
-                            initialValue={areaModalConfig.defaultName}
-                            initialColor={areaModalConfig.color}
-                            initialColorOpacity={areaModalConfig.colorOpacity}
-                            initialFillColor={areaModalConfig.fillColor}
-                            initialFillOpacity={areaModalConfig.fillOpacity}
-                            initialTags={areaModalConfig.tags}
-                            availableTags={Object.values(projectTags).filter(t => {
-                                const targetId = String(areaModalConfig.projectId || activeProjectId || '').trim();
-                                const activeId = String(activeProjectId || '').trim();
-                                const pId = String(t._projectId || '').trim();
-                                return pId === targetId || pId === activeId;
-                            })}
-                            onConfirm={handleSaveArea}
-                            onCancel={() => {
-                                setAreaModalConfig(null);
-                                setPreviewAreaConfig(null);
-                            }}
-                            onLiveUpdate={(config) => setPreviewAreaConfig(prev => ({ ...areaModalConfig, ...prev, ...config }))}
-                        />
-                    </ModalPortal>
-                )}
-                {editModalConfig && (
-                    <ModalPortal isOpen={Boolean(editModalConfig)} onClose={() => setEditModalConfig(null)}>
-                        <ItemModal mode="edit" {...editModalConfig} standards={cableColorStandards} nodeColorSettings={nodeColorSettings} favoriteColors={favoriteColors} onCancel={() => setEditModalConfig(null)} />
-                    </ModalPortal>
-                )}
+                        return cleanTagProjectId === cleanTargetProjectId || cleanTagProjectId === cleanActiveProjectId;
+                    }) : []}
+                    onConfirm={handleModalSubmit}
+                    onCancel={() => { setModalConfig(null); cableStartNodeRef.current = null; setCableStartNode(null); }}
+                />
+
+                {/* Renderização do AreaModal (Criar / Editar Área) — RightSubDrawer sempre montado */}
+                <AreaModal
+                    isOpen={Boolean(areaModalConfig)}
+                    initialValue={areaModalConfig?.defaultName}
+                    initialColor={areaModalConfig?.color}
+                    initialColorOpacity={areaModalConfig?.colorOpacity}
+                    initialFillColor={areaModalConfig?.fillColor}
+                    initialFillOpacity={areaModalConfig?.fillOpacity}
+                    initialTags={areaModalConfig?.tags}
+                    availableTags={areaModalConfig ? Object.values(projectTags).filter(t => {
+                        const targetId = String(areaModalConfig.projectId || activeProjectId || '').trim();
+                        const activeId = String(activeProjectId || '').trim();
+                        const pId = String(t._projectId || '').trim();
+                        return pId === targetId || pId === activeId;
+                    }) : []}
+                    onConfirm={handleSaveArea}
+                    onCancel={() => {
+                        setAreaModalConfig(null);
+                        setPreviewAreaConfig(null);
+                    }}
+                    onLiveUpdate={(config) => {
+                        if (!areaModalConfig) return;
+                        setPreviewAreaConfig(prev => ({ ...areaModalConfig, ...prev, ...config }));
+                    }}
+                />
+
+                {/* Renderização do ItemModal (Editar) — RightSubDrawer sempre montado */}
+                <ItemModal
+                    isOpen={Boolean(editModalConfig)}
+                    mode="edit"
+                    {...(editModalConfig || {})}
+                    standards={cableColorStandards}
+                    nodeColorSettings={nodeColorSettings}
+                    favoriteColors={favoriteColors}
+                    onCancel={() => setEditModalConfig(null)}
+                />
                 {standardsModalOpen && (
                     <ModalPortal isOpen={standardsModalOpen} onClose={() => setStandardsModalOpen(false)}>
                         <StandardsModal standards={cableColorStandards} onClose={() => setStandardsModalOpen(false)} onSave={(newStds) => { updateStandardsDB(newStds); setStandardsModalOpen(false); }} />
@@ -5146,24 +5122,22 @@ const App = () => {
                     </ModalPortal>
                 )}
 
-                {/* Outros Modais */}
-                {photoModalData && (
-                    <ModalPortal isOpen={Boolean(photoModalData)} onClose={() => setPhotoModalData(null)}>
-                        <PhotoGalleryModal
-                            item={photoModalData}
-                            onClose={() => setPhotoModalData(null)}
-                            onUpload={handlePhotoUpload}
-                            onDelete={handlePhotoDelete}
-                            onBatchDelete={handleBatchPhotoDelete}
-                            uploading={uploadingPhoto}
-                        />
-                    </ModalPortal>
-                )}
-                {slotModalConfig && (
-                    <ModalPortal isOpen={Boolean(slotModalConfig)} onClose={() => setSlotModalConfig(null)}>
-                        <AddSlotModal config={slotModalConfig} onConfirm={handleAddSlotConfirm} onCancel={() => setSlotModalConfig(null)} />
-                    </ModalPortal>
-                )}
+                {/* Galeria de Fotos (Maximizada via RightSubDrawer) */}
+                <PhotoGalleryModal
+                    isOpen={Boolean(photoModalData)}
+                    item={photoModalData}
+                    onClose={() => setPhotoModalData(null)}
+                    onUpload={handlePhotoUpload}
+                    onDelete={handlePhotoDelete}
+                    onBatchDelete={handleBatchPhotoDelete}
+                    uploading={uploadingPhoto}
+                />
+                <AddSlotModal
+                    isOpen={Boolean(slotModalConfig)}
+                    config={slotModalConfig}
+                    onConfirm={handleAddSlotConfirm}
+                    onCancel={() => setSlotModalConfig(null)}
+                />
                 {splitModalData && (
                     <ModalPortal isOpen={Boolean(splitModalData)} onClose={() => setSplitModalData(null)}>
                         <SplitModal data={splitModalData} onConfirm={executeSplitCable} onCancel={() => setSplitModalData(null)} />
@@ -5244,11 +5218,13 @@ const App = () => {
                         <FixConnectionsModal items={fixConnectionsData} onClose={() => setFixConnectionsData(null)} onConfirm={saveImportedData} />
                     </ModalPortal>
                 )}
-                {notesModalConfig && (
-                    <ModalPortal isOpen={Boolean(notesModalConfig)} onClose={notesModalConfig.onClose}>
-                        <NotesModal title={notesModalConfig.title} initialNotes={notesModalConfig.initialNotes} onSave={notesModalConfig.onSave} onClose={notesModalConfig.onClose} />
-                    </ModalPortal>
-                )}
+                <NotesModal
+                    isOpen={Boolean(notesModalConfig)}
+                    title={notesModalConfig?.title}
+                    initialNotes={notesModalConfig?.initialNotes}
+                    onSave={(newText) => notesModalConfig?.onSave?.(newText)}
+                    onClose={() => notesModalConfig?.onClose ? notesModalConfig.onClose() : setNotesModalConfig(null)}
+                />
             </div>
         </div>
     );

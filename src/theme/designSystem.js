@@ -358,6 +358,11 @@ export const DS = {
         rightClosed: 'translate-x-full pointer-events-none shadow-none',
         expandHandle:
             'hidden md:flex items-center justify-center absolute top-1/2 -translate-y-1/2 z-30 w-7 h-14 rounded-full bg-[var(--ds-brand-primary)] hover:bg-[var(--ds-brand-primary-hover)] border border-black/15 text-[var(--ds-brand-on-primary)] shadow-lg transition-all duration-300 active:scale-95',
+        // Sub-drawer lateral direito (de cima a baixo) aberto sobre outros modais (Informações, Notas, Fotos, Editar, etc.)
+        subOverlay:
+            'fixed inset-0 bg-[var(--ds-surface-overlay)] backdrop-blur-sm flex justify-end animate-in fade-in duration-200',
+        subPanel:
+            'h-full w-full md:w-[24rem] bg-[var(--ds-surface-page)] md:border-l border-[var(--ds-border-default)] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-right duration-300',
     },
 
     fabMenu: {

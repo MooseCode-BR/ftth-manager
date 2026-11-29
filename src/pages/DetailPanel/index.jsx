@@ -14,6 +14,7 @@ import CableDetailPanel from './CableDetailPanel';
 import PopDetailPanel from './PopDetailPanel';
 import TowerDetailPanel from './TowerDetailPanel';
 import BoxDetailPanel from './BoxDetailPanel';
+import GenericDetailPanel from './GenericDetailPanel';
 
 const DetailPanel = (props) => {
     const { itemId, items = [] } = props;
@@ -29,6 +30,10 @@ const DetailPanel = (props) => {
 
     if (item.type === 'CABLE') {
         return <CableDetailPanel {...props} item={item} />;
+    }
+
+    if (item.type === 'POST' || item.type === 'OBJECT' || item.type === 'AREA') {
+        return <GenericDetailPanel {...props} item={item} />;
     }
 
     if (item.type === 'POP') {

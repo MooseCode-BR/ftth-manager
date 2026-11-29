@@ -1,55 +1,91 @@
-import React, { useState, useEffect } from 'react';
-import { Hexagon, Tag, X, ChevronDown, Minus } from 'lucide-react';
-import './ItemModal/styles.css';
+/*
+ * Modal de criação e edição de Áreas estilizado com o Design System centralizado.
+ * Abre como sub-drawer lateral direito (sem backdrop escuro para permitir
+ * visualização ao vivo da área no mapa) com animação suave de entrada e saída.
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import { Hexagon, Tag, X, ChevronDown, Minus, Check } from 'lucide-react';
+import { RightSubDrawer } from '../ModalPortal';
+import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
+
+const EMPTY_ARRAY = [];
 
 const AreaModal = ({
+    isOpen = true,
     initialValue = '',
     initialColor = '#3b82f6',
     initialColorOpacity = 100,
     initialFillColor = '#3b82f6',
     initialFillOpacity = 40,
-    availableTags = [],
-    initialTags = [],
+    availableTags = EMPTY_ARRAY,
+    initialTags = EMPTY_ARRAY,
     onConfirm,
     onCancel,
-    onLiveUpdate
+    onLiveUpdate,
 }) => {
-    const [mountTime] = useState(Date.now());
+    const snapshotTagsRef = useRef(availableTags);
+    if (isOpen) {
+        snapshotTagsRef.current = availableTags;
+    }
+    const activeAvailableTags = snapshotTagsRef.current || [];
 
     const [name, setName] = useState(initialValue);
     const [color, setColor] = useState(initialColor);
     const [colorOpacity, setColorOpacity] = useState(initialColorOpacity != null ? initialColorOpacity : 100);
     const [fillColor, setFillColor] = useState(initialFillColor);
-    const [fillOpacity, setFillOpacity] = useState(initialFillOpacity != null ? initialFillOpacity : 100);
+    const [fillOpacity, setFillOpacity] = useState(initialFillOpacity != null ? initialFillOpacity : 40);
 
     const [itemTags, setItemTags] = useState(initialTags || []);
     const [tagInput, setTagInput] = useState('');
     const [showTagSuggestions, setShowTagSuggestions] = useState(false);
-
     const [isMinimized, setIsMinimized] = useState(false);
 
+    // Sincroniza estado apenas quando o drawer abre (false -> true)
+    const wasOpenRef = useRef(false);
     useEffect(() => {
-        if (onLiveUpdate) {
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            setIsMinimized(false);
+            return;
+        }
+        if (wasOpenRef.current) return;
+        wasOpenRef.current = true;
+
+        setName(initialValue || '');
+        setColor(initialColor || '#3b82f6');
+        setColorOpacity(initialColorOpacity != null ? initialColorOpacity : 100);
+        setFillColor(initialFillColor || '#3b82f6');
+        setFillOpacity(initialFillOpacity != null ? initialFillOpacity : 40);
+        setItemTags(initialTags || []);
+        setTagInput('');
+        setShowTagSuggestions(false);
+        setIsMinimized(false);
+    }, [isOpen]);
+
+    // Atualiza pré-visualização no mapa apenas enquanto o modal estiver aberto
+    useEffect(() => {
+        if (isOpen && onLiveUpdate) {
             onLiveUpdate({
                 name,
                 color,
                 colorOpacity: parseInt(colorOpacity, 10),
                 fillColor,
                 fillOpacity: parseInt(fillOpacity, 10),
-                tags: itemTags
+                tags: itemTags,
             });
         }
-    }, [name, color, colorOpacity, fillColor, fillOpacity, itemTags]);
+    }, [isOpen, name, color, colorOpacity, fillColor, fillOpacity, itemTags]);
 
     const handleAddTag = (tagText) => {
         const val = tagText.trim().toUpperCase();
         if (!val) return;
-        if (itemTags.some(t => t.name === val)) {
+        if (itemTags.some((t) => (t.name || '').toUpperCase() === val)) {
             setTagInput('');
             setShowTagSuggestions(false);
             return;
         }
-        const existing = availableTags.find(t => t.name === val);
+        const existing = activeAvailableTags.find((t) => (t.name || '').toUpperCase() === val);
         if (existing) {
             setItemTags([...itemTags, { id: existing.id, name: existing.name }]);
         } else {
@@ -60,145 +96,264 @@ const AreaModal = ({
     };
 
     const removeTag = (idToRemove) => {
-        setItemTags(itemTags.filter(t => t.id !== idToRemove));
+        setItemTags(itemTags.filter((t) => t.id !== idToRemove));
     };
 
     const handleConfirm = () => {
+        if (!onConfirm) return;
         onConfirm({
             name,
             color,
             colorOpacity: parseInt(colorOpacity, 10),
             fillColor,
             fillOpacity: parseInt(fillOpacity, 10),
-            tags: itemTags
+            tags: itemTags,
         });
     };
 
     const normalizedInput = tagInput.trim().toUpperCase();
-    const filteredSuggestions = availableTags.filter(t => {
+    const filteredSuggestions = activeAvailableTags.filter((t) => {
         if (!t || !t.name) return false;
         const tagName = t.name.toUpperCase();
         const matchesSearch = tagName.includes(normalizedInput);
-        const isNotAddedYet = !itemTags.some(ext => (ext.name || '').toUpperCase() === tagName);
+        const isNotAddedYet = !itemTags.some((ext) => (ext.name || '').toUpperCase() === tagName);
         return matchesSearch && isNotAddedYet;
     });
-    const exactMatchExists = availableTags.some(t => (t.name || '').toUpperCase() === normalizedInput);
-
-    if (isMinimized) {
-        return (
-            <div className="fixed top-24 right-4 md:right-10 z-[2000] pointer-events-auto">
-                <button
-                    onClick={() => setIsMinimized(false)}
-                    className="bg-white dark:bg-gray-800 p-4 rounded-full shadow-lg border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors flex items-center justify-center"
-                    title="Restaurar Configuração da Área"
-                >
-                    <Hexagon size={24} />
-                </button>
-            </div>
-        );
-    }
-
-    const overlayClass = "fixed inset-0 z-[2000] flex justify-end pointer-events-none";
-
-    const cardClass = "pointer-events-auto w-full md:max-w-sm h-[100dvh] overflow-y-auto bg-white/90 dark:bg-black/80 backdrop-blur-xl shadow-2xl border-l border-white/60 dark:border-white/20 flex flex-col p-5 animate-in slide-in-from-right duration-200";
+    const exactMatchExists = activeAvailableTags.some((t) => (t.name || '').toUpperCase() === normalizedInput);
 
     return (
-        <div className={overlayClass}>
-            <div className={cardClass} onClick={(e) => e.stopPropagation()}>
-                <h3 className="item-modal-header flex justify-between items-center">
-                    <div className="flex items-center gap-2">
-                        <Hexagon size={18} className="item-modal-header-icon" />
-                        Configurar Área
-                    </div>
+        <>
+            {/* Botão flutuante quando minimizado para visualizar o mapa */}
+            {isOpen && isMinimized && (
+                <div className="fixed top-24 right-4 md:right-6 z-[1200] pointer-events-auto">
                     <button
                         type="button"
-                        onClick={() => setIsMinimized(true)}
-                        className="p-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 rounded-md text-gray-500 transition-colors"
-                        title="Minimizar"
+                        onClick={() => setIsMinimized(false)}
+                        className="w-12 h-12 rounded-full bg-[var(--ds-brand-primary)] text-[var(--ds-brand-on-primary)] shadow-xl border border-black/15 hover:bg-[var(--ds-brand-primary-hover)] transition-all flex items-center justify-center active:scale-95"
+                        title="Restaurar Configuração da Área"
+                        aria-label="Restaurar Configuração da Área"
                     >
-                        <Minus size={16} />
+                        <Hexagon size={22} />
                     </button>
-                </h3>
-                <div className="item-modal-body">
-                    <div>
-                        <label className="input-label text-gray-900 dark:text-gray-400">Nome da Área</label>
-                        <input autoFocus className="input-field" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleConfirm()} placeholder="Ex: Área de Cobertura POP 1" />
-                    </div>
+                </div>
+            )}
 
-                    <div className="mt-4 p-3 bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-700 rounded-lg">
-                        <label className="text-xs font-bold text-gray-700 dark:text-gray-300 mb-3 block uppercase tracking-wider">Contorno</label>
-                        <div className="flex flex-col gap-3">
-                            <div className="color-settings-group">
-                                <label className="input-label text-gray-900 dark:text-gray-400">Cor</label>
-                                <div className="manual-color-wrapper">
-                                    <input type="color" className="color-input-picker" value={color} onChange={e => setColor(e.target.value)} />
-                                    <input type="text" value={color} onChange={e => setColor(e.target.value)} className="color-input-text flex-1" />
-                                </div>
+            <RightSubDrawer
+                isOpen={isOpen && !isMinimized}
+                onClose={onCancel}
+                showBackdrop={false}
+            >
+                {/* Cabeçalho padronizado */}
+                <div className="shrink-0 bg-[var(--ds-surface-card)] border-b border-[var(--ds-border-default)]">
+                    <div className={DS.card.accentBar} />
+                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-[var(--ds-brand-soft-bg)] border border-[var(--ds-brand-soft-border)] flex items-center justify-center text-[var(--ds-text-accent)] shrink-0">
+                                <Hexagon size={ICON_SIZES.md} />
                             </div>
-                            <div>
-                                <label className="input-label text-gray-900 dark:text-gray-400 flex justify-between">
-                                    <span>Opacidade</span>
-                                    <span>{colorOpacity}%</span>
-                                </label>
-                                <input type="range" min="0" max="100" className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer dark:bg-gray-700" value={colorOpacity} onChange={e => setColorOpacity(e.target.value)} />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="mt-4 p-3 bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-700 rounded-lg">
-                        <label className="text-xs font-bold text-gray-700 dark:text-gray-300 mb-3 block uppercase tracking-wider">Preenchimento</label>
-                        <div className="flex flex-col gap-3">
-                            <div className="color-settings-group">
-                                <label className="input-label text-gray-900 dark:text-gray-400">Cor</label>
-                                <div className="manual-color-wrapper">
-                                    <input type="color" className="color-input-picker" value={fillColor} onChange={e => setFillColor(e.target.value)} />
-                                    <input type="text" value={fillColor} onChange={e => setFillColor(e.target.value)} className="color-input-text flex-1" />
-                                </div>
-                            </div>
-                            <div>
-                                <label className="input-label text-gray-900 dark:text-gray-400 flex justify-between">
-                                    <span>Opacidade</span>
-                                    <span>{fillOpacity}%</span>
-                                </label>
-                                <input type="range" min="0" max="100" className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer dark:bg-gray-700" value={fillOpacity} onChange={e => setFillOpacity(e.target.value)} />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="mt-2">
-                        <label className="input-label text-gray-900 dark:text-gray-400 flex items-center gap-1">
-                            <Tag size={12} /> Tags
-                        </label>
-                        <div className="flex flex-wrap gap-2 mb-2">
-                            {itemTags.map(t => (
-                                <span key={t.id} className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-1 rounded-md flex items-center gap-1 dark:bg-blue-900/40 dark:text-blue-300">
-                                    {t.name}
-                                    <button type="button" onClick={() => removeTag(t.id)} className="hover:text-red-500"><X size={12} /></button>
+                            <div className="min-w-0">
+                                <span className="block font-brand text-[10px] uppercase tracking-[0.22em] text-[var(--ds-text-accent)] leading-none mb-0.5 truncate">
+                                    Polígono / Área
                                 </span>
-                            ))}
+                                <h3 className="text-base font-black tracking-tight text-[var(--ds-text-primary)] truncate">
+                                    Configurar Área
+                                </h3>
+                            </div>
                         </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setIsMinimized(true)}
+                                className={DS.button.iconSurface}
+                                title="Minimizar para ver o mapa"
+                                aria-label="Minimizar"
+                            >
+                                <Minus size={ICON_SIZES.md} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={onCancel}
+                                className={DS.button.iconSurface}
+                                title="Fechar"
+                                aria-label="Fechar"
+                            >
+                                <X size={ICON_SIZES.lg} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Corpo rolável */}
+                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+                    {/* Nome da Área */}
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 shadow-sm">
+                        <label className={cn(DS.text.label, 'block mb-1.5')}>Nome da Área</label>
+                        <input
+                            autoFocus
+                            className={DS.input.base}
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleConfirm();
+                                }
+                            }}
+                            placeholder="Ex: Área de Cobertura POP 1"
+                        />
+                    </div>
+
+                    {/* Contorno */}
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 space-y-3 shadow-sm">
+                        <span className={cn(DS.text.label, 'block text-[var(--ds-text-accent)]')}>Contorno</span>
+                        <div className="flex items-center gap-2.5">
+                            <input
+                                type="color"
+                                className="h-10 w-12 rounded-lg border border-[var(--ds-border-default)] bg-[var(--ds-surface-input)] p-1 cursor-pointer shrink-0"
+                                value={color}
+                                onChange={(e) => setColor(e.target.value)}
+                            />
+                            <input
+                                type="text"
+                                value={color}
+                                onChange={(e) => setColor(e.target.value)}
+                                className={cn(DS.input.base, 'font-mono uppercase')}
+                            />
+                        </div>
+                        <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                                <span className={DS.text.label}>Opacidade</span>
+                                <span className="text-xs font-mono font-bold text-[var(--ds-text-primary)]">{colorOpacity}%</span>
+                            </div>
+                            <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                className="w-full h-2 rounded-lg appearance-none cursor-pointer bg-[var(--ds-surface-subtle)] accent-[var(--ds-brand-primary)]"
+                                value={colorOpacity}
+                                onChange={(e) => setColorOpacity(e.target.value)}
+                            />
+                        </div>
+                    </div>
+
+                    {/* Preenchimento */}
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 space-y-3 shadow-sm">
+                        <span className={cn(DS.text.label, 'block text-[var(--ds-text-accent)]')}>Preenchimento</span>
+                        <div className="flex items-center gap-2.5">
+                            <input
+                                type="color"
+                                className="h-10 w-12 rounded-lg border border-[var(--ds-border-default)] bg-[var(--ds-surface-input)] p-1 cursor-pointer shrink-0"
+                                value={fillColor}
+                                onChange={(e) => setFillColor(e.target.value)}
+                            />
+                            <input
+                                type="text"
+                                value={fillColor}
+                                onChange={(e) => setFillColor(e.target.value)}
+                                className={cn(DS.input.base, 'font-mono uppercase')}
+                            />
+                        </div>
+                        <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                                <span className={DS.text.label}>Opacidade</span>
+                                <span className="text-xs font-mono font-bold text-[var(--ds-text-primary)]">{fillOpacity}%</span>
+                            </div>
+                            <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                className="w-full h-2 rounded-lg appearance-none cursor-pointer bg-[var(--ds-surface-subtle)] accent-[var(--ds-brand-primary)]"
+                                value={fillOpacity}
+                                onChange={(e) => setFillOpacity(e.target.value)}
+                            />
+                        </div>
+                    </div>
+
+                    {/* Tags */}
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 space-y-2.5 shadow-sm">
+                        <label className={cn(DS.text.label, 'flex items-center gap-1.5')}>
+                            <Tag size={12} className="text-[var(--ds-text-accent)]" />
+                            <span>Tags</span>
+                        </label>
+
+                        {itemTags.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                                {itemTags.map((t) => (
+                                    <span
+                                        key={t.id}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider bg-[var(--ds-brand-soft-bg)] text-[var(--ds-text-accent)] border border-[var(--ds-brand-soft-border)]"
+                                    >
+                                        <span>{t.name}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeTag(t.id)}
+                                            className="hover:text-red-500 transition-colors"
+                                            aria-label={`Remover tag ${t.name}`}
+                                        >
+                                            <X size={12} />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+
                         <div className="relative">
                             <div className="flex items-center">
-                                <input type="text" className="input-field pr-8" placeholder="Selecione ou digite para criar..." value={tagInput} onChange={e => { setTagInput(e.target.value.toUpperCase()); setShowTagSuggestions(true); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddTag(tagInput); } }} onClick={() => setShowTagSuggestions(true)} onFocus={() => setShowTagSuggestions(true)} onBlur={() => setTimeout(() => setShowTagSuggestions(false), 200)} />
-                                <button type="button" className="absolute right-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer" onMouseDown={(e) => { e.preventDefault(); setShowTagSuggestions(!showTagSuggestions); }}>
+                                <input
+                                    type="text"
+                                    className={cn(DS.input.base, 'pr-9')}
+                                    placeholder="Selecione ou digite para criar..."
+                                    value={tagInput}
+                                    onChange={(e) => {
+                                        setTagInput(e.target.value.toUpperCase());
+                                        setShowTagSuggestions(true);
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            handleAddTag(tagInput);
+                                        }
+                                    }}
+                                    onClick={() => setShowTagSuggestions(true)}
+                                    onFocus={() => setShowTagSuggestions(true)}
+                                    onBlur={() => setTimeout(() => setShowTagSuggestions(false), 200)}
+                                />
+                                <button
+                                    type="button"
+                                    className="absolute right-2.5 text-[var(--ds-text-muted)] hover:text-[var(--ds-text-primary)] cursor-pointer transition-colors"
+                                    onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        setShowTagSuggestions(!showTagSuggestions);
+                                    }}
+                                    aria-label="Alternar sugestões de tags"
+                                >
                                     <ChevronDown size={16} />
                                 </button>
                             </div>
+
                             {showTagSuggestions && (
-                                <div className="absolute top-full left-0 w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-lg z-10 max-h-40 overflow-y-auto mt-1">
-                                    {filteredSuggestions.map(t => (
-                                        <div key={t.id} className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-xs text-gray-800 dark:text-gray-200 font-medium" onMouseDown={() => handleAddTag(t.name)}>
+                                <div className="absolute top-full left-0 w-full bg-[var(--ds-surface-card)] border border-[var(--ds-border-default)] rounded-lg shadow-xl z-20 max-h-44 overflow-y-auto mt-1">
+                                    {filteredSuggestions.map((t) => (
+                                        <div
+                                            key={t.id}
+                                            className="px-3 py-2 hover:bg-[var(--ds-surface-subtle)] cursor-pointer text-xs text-[var(--ds-text-primary)] font-semibold transition-colors"
+                                            onMouseDown={() => handleAddTag(t.name)}
+                                        >
                                             {t.name.toUpperCase()}
                                         </div>
                                     ))}
                                     {filteredSuggestions.length === 0 && !normalizedInput && (
-                                        <div className="px-3 py-2 text-xs text-gray-500 italic dark:text-gray-400">
+                                        <div className="px-3 py-2 text-xs text-[var(--ds-text-muted)] italic">
                                             Nenhuma tag disponível no projeto.
                                         </div>
                                     )}
                                     {normalizedInput && !exactMatchExists && (
-                                        <div className="px-3 py-2 bg-blue-50/50 hover:bg-blue-100 dark:bg-blue-900/10 dark:hover:bg-blue-900/30 cursor-pointer text-xs text-blue-600 dark:text-blue-400 font-bold border-t border-gray-100 dark:border-gray-700" onMouseDown={() => handleAddTag(normalizedInput)}>
-                                            + Criar nova tag: "{normalizedInput}"
+                                        <div
+                                            className="px-3 py-2 bg-[var(--ds-brand-soft-bg)] hover:opacity-90 cursor-pointer text-xs text-[var(--ds-text-accent)] font-bold border-t border-[var(--ds-border-default)]"
+                                            onMouseDown={() => handleAddTag(normalizedInput)}
+                                        >
+                                            + Criar nova tag: &quot;{normalizedInput}&quot;
                                         </div>
                                     )}
                                 </div>
@@ -206,12 +361,27 @@ const AreaModal = ({
                         </div>
                     </div>
                 </div>
-                <div className="mt-6 flex justify-end gap-2">
-                    <button onClick={onCancel} className="btn-cancel text-gray-900 dark:text-gray-400">Cancelar</button>
-                    <button onClick={handleConfirm} className="btn-confirm">Confirmar</button>
+
+                {/* Rodapé fixo */}
+                <div className="shrink-0 px-4 py-3 bg-[var(--ds-surface-card)] border-t border-[var(--ds-border-default)] flex items-center gap-2.5">
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        className={cn(DS.button.neutral, 'flex-1 py-2.5 text-xs')}
+                    >
+                        Cancelar
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleConfirm}
+                        className={cn(DS.button.primary, 'flex-1 py-2.5 text-xs')}
+                    >
+                        <Check size={ICON_SIZES.sm} />
+                        <span>Confirmar</span>
+                    </button>
                 </div>
-            </div>
-        </div>
+            </RightSubDrawer>
+        </>
     );
 };
 

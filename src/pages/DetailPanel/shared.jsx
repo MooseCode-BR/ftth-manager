@@ -18,7 +18,7 @@ import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 import AuditInfo from '../../components/AuditInfo';
 import SignalModal from '../../components/modals/SignalModal';
-import { ModalPortal, hasOpenModals } from '../../components/ModalPortal';
+import { ModalPortal, RightSubDrawer, hasOpenModals } from '../../components/ModalPortal';
 
 // ============================================================================
 // HOOK COMPARTILHADO DE ESTADO E AÇÕES DOS PAINÉIS DE DETALHE
@@ -276,66 +276,97 @@ export const useDetailPanelState = ({
 // ============================================================================
 
 export const RenameModal = ({ modal, onClose }) => {
-    const [val, setVal] = useState(modal?.current || '');
+    const isOpen = Boolean(modal);
+    const snapshotRef = useRef(modal || { title: 'Editar', current: '' });
+    if (isOpen && modal) {
+        snapshotRef.current = modal;
+    }
 
-    if (!modal) return null;
+    const activeModal = snapshotRef.current || { title: 'Editar', current: '' };
+    const [val, setVal] = useState(activeModal.current || '');
+
+    useEffect(() => {
+        if (isOpen && modal) {
+            setVal(modal.current || '');
+        }
+    }, [isOpen, modal]);
 
     const save = () => {
-        if (val.trim()) {
-            modal.onSave(val.trim());
+        if (val.trim() && activeModal.onSave) {
+            activeModal.onSave(val.trim());
             onClose();
         }
     };
 
     return (
-        <ModalPortal isOpen={Boolean(modal)} onClose={onClose} onConfirm={save}>
-            <div
-                className="fixed inset-0 bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
-                onClick={(e) => {
-                    if (e.target === e.currentTarget) onClose();
-                }}
-            >
-                <div className={cn(DS.modal.container, 'max-w-xs')}>
-                    <div className={DS.card.accentBar} />
-                    <div className="p-5">
-                        <h3 className={cn(DS.text.cardTitle, 'text-base mb-4 flex items-center gap-2')}>
-                            <Edit3 size={ICON_SIZES.sm} className="text-[var(--ds-text-accent)]" />
-                            <span>{modal.title}</span>
-                        </h3>
-
-                        <input
-                            autoFocus
-                            className={cn(DS.input.base, 'mb-5')}
-                            value={val}
-                            onChange={(e) => setVal(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    save();
-                                }
-                            }}
-                        />
-
-                        <div className="flex justify-end gap-2">
-                            <button
-                                type="button"
-                                onClick={onClose}
-                                className={cn(DS.button.neutral, 'py-2 px-3.5 text-xs')}
-                            >
-                                Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={save}
-                                className={cn(DS.button.primary, 'py-2 px-4 text-xs')}
-                            >
-                                Salvar
-                            </button>
+        <RightSubDrawer isOpen={isOpen} onClose={onClose} onConfirm={save}>
+            {/* Cabeçalho padronizado */}
+            <div className="shrink-0 bg-[var(--ds-surface-card)] border-b border-[var(--ds-border-default)]">
+                <div className={DS.card.accentBar} />
+                <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-[var(--ds-brand-soft-bg)] border border-[var(--ds-brand-soft-border)] flex items-center justify-center text-[var(--ds-text-accent)] shrink-0">
+                            <Edit3 size={ICON_SIZES.md} />
+                        </div>
+                        <div className="min-w-0">
+                            <span className="block font-brand text-[10px] uppercase tracking-[0.22em] text-[var(--ds-text-accent)] leading-none mb-0.5 truncate">
+                                Edição
+                            </span>
+                            <h3 className="text-base font-black tracking-tight text-[var(--ds-text-primary)] truncate">
+                                {activeModal.title || 'Editar'}
+                            </h3>
                         </div>
                     </div>
+
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className={DS.button.iconSurface}
+                        title="Fechar"
+                        aria-label="Fechar"
+                    >
+                        <X size={ICON_SIZES.lg} />
+                    </button>
                 </div>
             </div>
-        </ModalPortal>
+
+            {/* Corpo */}
+            <div className="flex-1 overflow-y-auto px-4 py-4">
+                <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 shadow-sm">
+                    <label className={cn(DS.text.label, 'block mb-1.5')}>Nome / Identificação</label>
+                    <input
+                        autoFocus
+                        className={DS.input.base}
+                        value={val}
+                        onChange={(e) => setVal(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                save();
+                            }
+                        }}
+                    />
+                </div>
+            </div>
+
+            {/* Rodapé fixo */}
+            <div className="shrink-0 px-4 py-3 bg-[var(--ds-surface-card)] border-t border-[var(--ds-border-default)] flex items-center gap-2.5">
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className={cn(DS.button.neutral, 'flex-1 py-2.5 text-xs')}
+                >
+                    Cancelar
+                </button>
+                <button
+                    type="button"
+                    onClick={save}
+                    className={cn(DS.button.primary, 'flex-1 py-2.5 text-xs')}
+                >
+                    Salvar
+                </button>
+            </div>
+        </RightSubDrawer>
     );
 };
 
@@ -353,6 +384,7 @@ export const DetailHeader = ({
     setViewMode = null,
     showTabs = true,
     showReport = true,
+    showNotes = true,
     compactActions = false,
     isGeneratingPdf = false,
     onEditRequest,
@@ -522,15 +554,17 @@ export const DetailHeader = ({
                                                 <span>Editar</span>
                                             </button>
 
-                                            <button
-                                                type="button"
-                                                role="menuitem"
-                                                onClick={() => handleActionFromMenu(() => onOpenNotes(item))}
-                                                className={cn(DS.dropdown.item, hasNotes && DS.dropdown.itemActive)}
-                                            >
-                                                <FileText size={ICON_SIZES.sm} className="shrink-0" />
-                                                <span>Notas</span>
-                                            </button>
+                                            {showNotes && (
+                                                <button
+                                                    type="button"
+                                                    role="menuitem"
+                                                    onClick={() => handleActionFromMenu(() => onOpenNotes(item))}
+                                                    className={cn(DS.dropdown.item, hasNotes && DS.dropdown.itemActive)}
+                                                >
+                                                    <FileText size={ICON_SIZES.sm} className="shrink-0" />
+                                                    <span>Notas</span>
+                                                </button>
+                                            )}
 
                                             <button
                                                 type="button"
@@ -605,19 +639,21 @@ export const DetailHeader = ({
                                         <span className={DS.button.hoverExpandLabel}>Editar</span>
                                     </button>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => onOpenNotes(item)}
-                                        className={cn(
-                                            DS.button.hoverExpandBase,
-                                            hasNotes ? DS.button.hoverExpandActive : DS.button.hoverExpandIdle
-                                        )}
-                                        title="Notas"
-                                        aria-label="Notas"
-                                    >
-                                        <FileText size={ICON_SIZES.sm} className="shrink-0" />
-                                        <span className={DS.button.hoverExpandLabel}>Notas</span>
-                                    </button>
+                                    {showNotes && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onOpenNotes(item)}
+                                            className={cn(
+                                                DS.button.hoverExpandBase,
+                                                hasNotes ? DS.button.hoverExpandActive : DS.button.hoverExpandIdle
+                                            )}
+                                            title="Notas"
+                                            aria-label="Notas"
+                                        >
+                                            <FileText size={ICON_SIZES.sm} className="shrink-0" />
+                                            <span className={DS.button.hoverExpandLabel}>Notas</span>
+                                        </button>
+                                    )}
 
                                     <button
                                         type="button"
@@ -714,52 +750,92 @@ export const DetailHeader = ({
                 </div>
             </div>
 
-            {/* Modal de Informações (Auditoria do Item) — renderizado em primeiro plano via ModalPortal */}
-            {isInfoModalOpen && (
-                <ModalPortal isOpen={isInfoModalOpen} onClose={() => setIsInfoModalOpen(false)}>
-                    <div
-                        className="fixed inset-0 bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
-                        onClick={(e) => {
-                            if (e.target === e.currentTarget) setIsInfoModalOpen(false);
-                        }}
-                    >
-                        <div className={cn(DS.modal.container, 'max-w-sm')}>
-                            <div className={DS.card.accentBar} />
-                            <div className="p-5">
-                                <div className="flex items-center justify-between gap-3 mb-4">
-                                    <h3 className={cn(DS.text.cardTitle, 'text-base flex items-center gap-2')}>
-                                        <Info size={ICON_SIZES.md} className="text-[var(--ds-text-accent)]" />
-                                        <span>Informações</span>
-                                    </h3>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsInfoModalOpen(false)}
-                                        className={DS.button.iconSurface}
-                                        aria-label="Fechar informações"
-                                    >
-                                        <X size={ICON_SIZES.sm} />
-                                    </button>
-                                </div>
-
-                                <div className="mb-3 pb-3 border-b border-[var(--ds-border-default)]">
-                                    <span className={DS.text.label}>Item</span>
-                                    <p className="text-sm font-bold text-[var(--ds-text-primary)] mt-0.5 break-words">
-                                        {item.name}
-                                    </p>
-                                </div>
-
-                                <AuditInfo
-                                    createdBy={item.createdBy}
-                                    createdAt={item.createdAt}
-                                    modifiedBy={item.modifiedBy}
-                                    modifiedAt={item.modifiedAt}
-                                    mode="inline"
-                                />
+            {/* Sub-drawer lateral direito de Informações (entrada e saída animadas via RightSubDrawer) */}
+            <RightSubDrawer isOpen={isInfoModalOpen} onClose={() => setIsInfoModalOpen(false)}>
+                {/* Cabeçalho padronizado */}
+                <div className="shrink-0 bg-[var(--ds-surface-card)] border-b border-[var(--ds-border-default)]">
+                    <div className={DS.card.accentBar} />
+                    <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-[var(--ds-brand-soft-bg)] border border-[var(--ds-brand-soft-border)] flex items-center justify-center text-[var(--ds-text-accent)] shrink-0">
+                                <Info size={ICON_SIZES.md} />
+                            </div>
+                            <div className="min-w-0">
+                                <span className="block font-brand text-[10px] uppercase tracking-[0.22em] text-[var(--ds-text-accent)] leading-none mb-0.5 truncate">
+                                    {typeBadge || ITEM_TYPES[item.type]?.label || item.type}
+                                </span>
+                                <h3 className="text-base font-black tracking-tight text-[var(--ds-text-primary)] truncate">
+                                    Informações
+                                </h3>
                             </div>
                         </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setIsInfoModalOpen(false)}
+                            className={DS.button.iconSurface}
+                            title="Fechar"
+                            aria-label="Fechar informações"
+                        >
+                            <X size={ICON_SIZES.lg} />
+                        </button>
                     </div>
-                </ModalPortal>
-            )}
+                </div>
+
+                {/* Corpo rolável */}
+                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+                    {/* Card de Identificação */}
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-4 space-y-3 shadow-sm">
+                        <div>
+                            <span className={DS.text.label}>Identificação</span>
+                            <p className="text-sm font-bold text-[var(--ds-text-primary)] mt-1 break-words">
+                                {item.name}
+                            </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[var(--ds-border-default)]">
+                            <div>
+                                <span className={DS.text.label}>Tipo</span>
+                                <p className="text-xs font-bold text-[var(--ds-text-primary)] mt-0.5">
+                                    {ITEM_TYPES[item.type]?.label || item.type}
+                                </p>
+                            </div>
+
+                            {item.ports > 0 && (
+                                <div>
+                                    <span className={DS.text.label}>
+                                        {item.type === 'CABLE' ? 'Fibras' : 'Portas'}
+                                    </span>
+                                    <p className="text-xs font-bold font-mono text-[var(--ds-text-primary)] mt-0.5">
+                                        {item.ports}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+
+                        {typeof item.lat === 'number' && typeof item.lng === 'number' && (
+                            <div className="pt-3 border-t border-[var(--ds-border-default)]">
+                                <span className={DS.text.label}>Coordenadas</span>
+                                <p className="text-xs font-mono font-semibold text-[var(--ds-text-secondary)] mt-0.5 select-all">
+                                    {item.lat.toFixed(6)}, {item.lng.toFixed(6)}
+                                </p>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Card de Histórico / Auditoria */}
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-4 space-y-3 shadow-sm">
+                        <span className={DS.text.label}>Histórico</span>
+                        <AuditInfo
+                            createdBy={item.createdBy}
+                            createdAt={item.createdAt}
+                            modifiedBy={item.modifiedBy}
+                            modifiedAt={item.modifiedAt}
+                            mode="inline"
+                        />
+                    </div>
+                </div>
+            </RightSubDrawer>
         </>
     );
 };
@@ -1413,6 +1489,6 @@ export const DetailAuxModals = ({ signalModalConfig, renameModal, setRenameModal
                 />
             </ModalPortal>
         )}
-        {renameModal && <RenameModal modal={renameModal} onClose={() => setRenameModal(null)} />}
+        <RenameModal modal={renameModal} onClose={() => setRenameModal(null)} />
     </>
 );
