@@ -1,63 +1,24 @@
-/* --- Signal Label (Tooltip flutuante) --- */
-.signal-label {
-    @apply absolute left-full ml-2 top-1/2 -translate-y-1/2 bg-white/80 dark:bg-black/80 border border-white/60 dark:border-white/20 backdrop-blur-sm text-[9px] px-1.5 py-0.5 rounded shadow-lg whitespace-nowrap z-[100] pointer-events-none text-yellow-800 dark:text-yellow-100 min-w-max;
-}
+/*
+ * Estilos mínimos complementares da Bancada de Conexões.
+ * Toda a identidade visual (cores Light/Dark, superfícies, bordas e botões)
+ * é controlada pelo Design System centralizado (src/theme/designSystem.js).
+ */
 
-/* --- Port Circle --- */
-.port-wrapper {
-    @apply relative;
-}
-
-.port-circle-base {
-    @apply relative w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold cursor-pointer border select-none transition-all;
-}
-
-.port-connected {
-    @apply ring-1 ring-blue-500 border-blue-500;
-}
-
-.port-idle {
-    @apply border-white/50 dark:border-white/20 hover:border-blue-400;
-}
-
-.port-dragging {
-    @apply scale-125 ring-2 ring-blue-400;
-}
-
-.port-hover-target {
-    @apply scale-110 ring-2 ring-green-400 border-green-400;
-}
-
-
-
-/* --- Connection Lines (Elementos SVG) --- */
-.connection-path-hitbox {
-    @apply fill-none stroke-transparent cursor-pointer;
-    stroke-linecap: round;
-    pointer-events: stroke;
-}
-
-.connection-path-visible {
-    @apply fill-none transition-all duration-200;
-    stroke-linecap: round;
+.wb-signal-pill {
+    position: absolute;
+    left: calc(100% + 10px);
+    top: 50%;
+    transform: translateY(-50%);
+    background-color: var(--ds-surface-card);
+    border: 1px solid var(--ds-brand-primary);
+    color: var(--ds-text-accent);
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 1.2;
+    padding: 2px 6px;
+    border-radius: 6px;
+    white-space: nowrap;
     pointer-events: none;
-}
-
-.line-tooltip-wrapper {
-    @apply flex justify-center items-center w-full h-full;
-}
-
-.line-tooltip-box {
-    @apply bg-black/80 text-white text-[10px] px-3 py-2 rounded-xl shadow-xl border border-white/20 z-50 backdrop-blur-sm;
-}
-
-.drag-line-preview {
-    @apply stroke-emerald-500 stroke-[3];
-    stroke-dasharray: 8 4;
-    stroke-linecap: round;
-}
-
-/* --- Connection Workbench (Container Principal) --- */
-.workbench-container {
-    @apply relative flex-1 overflow-hidden bg-slate-100/60 dark:bg-gray-900/60 backdrop-blur-sm cursor-move touch-none;
+    z-index: 50;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }

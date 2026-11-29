@@ -459,6 +459,17 @@ const App = () => {
         else { document.documentElement.classList.remove('dark'); localStorage.setItem('ftth_theme', 'light'); }
     }, [isDarkMode]);
 
+    // Sincroniza alternância de tema disparada por subcomponentes (ex.: Bancada de Conexões)
+    useEffect(() => {
+        const handleExternalTheme = (e) => {
+            if (typeof e?.detail?.isDark === 'boolean') {
+                setIsDarkMode(e.detail.isDark);
+            }
+        };
+        window.addEventListener('ftth-theme-change', handleExternalTheme);
+        return () => window.removeEventListener('ftth-theme-change', handleExternalTheme);
+    }, []);
+
     // --- PERSISTÊNCIA DE SESSÃO RECENTE DO PROJETO (PROTEÇÃO CONTRA RELOAD EM MOBILE) ---
     // 1. Salva activeProjectId e atualiza timestamp de atividade (apenas com usuário logado)
     useEffect(() => {
