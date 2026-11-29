@@ -351,9 +351,23 @@ export const DS = {
 
     drawer: {
         right:
-            'fixed inset-y-0 right-0 z-[100] h-full w-full md:w-[24rem] bg-[var(--ds-surface-page)] md:border-l border-[var(--ds-border-default)] flex flex-col overflow-hidden transition-all duration-300 ease-in-out transform',
+            'fixed inset-y-0 right-0 z-[150] h-full bg-[var(--ds-surface-page)] md:border-l border-[var(--ds-border-default)] flex flex-col transition-[transform,width] duration-300 ease-in-out transform',
+        rightDocked: 'w-full md:w-[24rem]',
+        rightMaximized: 'w-full md:w-[100vw] md:border-l-0',
         rightOpen: 'translate-x-0 pointer-events-auto shadow-2xl',
         rightClosed: 'translate-x-full pointer-events-none shadow-none',
+        expandHandle:
+            'hidden md:flex items-center justify-center absolute top-1/2 -translate-y-1/2 z-30 w-7 h-14 rounded-full bg-[var(--ds-brand-primary)] hover:bg-[var(--ds-brand-primary-hover)] border border-black/15 text-[var(--ds-brand-on-primary)] shadow-lg transition-all duration-300 active:scale-95',
+    },
+
+    fabMenu: {
+        wrapper: 'absolute bottom-5 right-5 z-30 flex flex-col items-end',
+        button:
+            'w-12 h-12 rounded-full bg-[var(--ds-brand-primary)] hover:bg-[var(--ds-brand-primary-hover)] active:scale-95 text-[var(--ds-brand-on-primary)] shadow-2xl shadow-black/35 flex items-center justify-center transition-all duration-300',
+        panel:
+            'mb-3 w-48 rounded-xl bg-[var(--ds-surface-card)] border border-[var(--ds-border-default)] shadow-2xl overflow-hidden py-1 animate-in fade-in slide-in-from-bottom-2 duration-150',
+        item:
+            'w-full px-3.5 py-2.5 text-left text-xs font-bold text-[var(--ds-text-primary)] hover:bg-[var(--ds-surface-subtle)] hover:text-[var(--ds-text-accent)] flex items-center gap-2.5 transition-colors',
     },
 
     // ------------------------------------------------------------------------

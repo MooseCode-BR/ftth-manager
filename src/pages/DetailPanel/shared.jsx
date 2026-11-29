@@ -8,7 +8,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
     Trash2, Activity, ArrowRightLeft, Edit3, X, FileDown,
     ChevronDown, ChevronRight, Layers, Camera, FileText,
-    GripVertical, Route, MoreVertical, Info
+    GripVertical, Route, MoreVertical, Info, Plus
 } from 'lucide-react';
 
 import { ABNT_COLORS, ITEM_TYPES } from '../../config/constants';
@@ -42,6 +42,7 @@ export const useDetailPanelState = ({
     setPendingConn,
 }) => {
     const [collapsedGroups, setCollapsedGroups] = useState(new Set());
+    const [expandedSections, setExpandedSections] = useState(new Set());
     const [viewMode, setViewMode] = useState('REPORT');
     const [draggedItem, setDraggedItem] = useState(null);
     const [signalModalConfig, setSignalModalConfig] = useState(null);
@@ -73,6 +74,7 @@ export const useDetailPanelState = ({
         cabs.forEach((c) => allIds.add(c.id));
 
         setCollapsedGroups(allIds);
+        setExpandedSections(new Set()); // Todas as seções (Ativos, DIO, Splitters, Cabos) iniciam recolhidas
         setViewMode('REPORT');
         setIsFullscreen(false);
     }, [item?.id]);
@@ -82,6 +84,15 @@ export const useDetailPanelState = ({
             const next = new Set(prev);
             if (next.has(id)) next.delete(id);
             else next.add(id);
+            return next;
+        });
+    };
+
+    const toggleSection = (sectionKey) => {
+        setExpandedSections((prev) => {
+            const next = new Set(prev);
+            if (next.has(sectionKey)) next.delete(sectionKey);
+            else next.add(sectionKey);
             return next;
         });
     };
@@ -235,6 +246,8 @@ export const useDetailPanelState = ({
     return {
         collapsedGroups,
         toggleCollapse,
+        expandedSections,
+        toggleSection,
         viewMode,
         setViewMode,
         signalModalConfig,
@@ -682,7 +695,7 @@ export const DetailHeader = ({
                                 )}
                             >
                                 <Layers size={ICON_SIZES.sm} />
-                                <span>Equipamentos</span>
+                                <span>Lista</span>
                             </button>
                             <button
                                 type="button"
@@ -777,98 +790,93 @@ export const CollapsibleGroup = ({
     const isCollapsed = collapsedGroups.has(itemId);
 
     return (
-        <div
-            className={cn(
-                'rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] overflow-hidden shadow-sm transition-colors duration-200',
-                className
-            )}
-            draggable={Boolean(onDragStart)}
-            onDragStart={(e) => onDragStart && onDragStart(e)}
-            onDragOver={(e) => onDrop && e.preventDefault()}
-            onDrop={(e) => onDrop && onDrop(e, index, list)}
-        >
-            <div className="flex items-stretch">
-                {onDragStart && (
-                    <div
-                        className="px-2 flex items-center justify-center cursor-grab active:cursor-grabbing bg-[var(--ds-surface-subtle)] border-r border-[var(--ds-border-default)] text-[var(--ds-text-muted)] hover:text-[var(--ds-text-primary)] transition-colors"
-                        onMouseDown={(e) => e.stopPropagation()}
-                        title="Arrastar para reordenar"
-                    >
-                        <GripVertical size={ICON_SIZES.sm} />
-                    </div>
+            <div
+                className={cn(
+                    'rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] overflow-hidden shadow-sm transition-colors duration-200',
+                    className
+                )}
+                draggable={Boolean(onDragStart)}
+                onDragStart={(e) => onDragStart && onDragStart(e)}
+                onDragOver={(e) => onDrop && e.preventDefault()}
+                onDrop={(e) => onDrop && onDrop(e, index, list)}
+            >
+                {/* Faixa superior discreta indicando a cor do cabo (mantém o cabeçalho padronizado) */}
+                {customColor && (
+                    <div className="h-1.5 w-full" style={{ backgroundColor: customColor }} />
                 )}
 
-                <div
-                    className={cn(
-                        'flex-1 px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none transition-colors',
-                        customColor
-                            ? 'text-white'
-                            : 'bg-[var(--ds-surface-subtle)] text-[var(--ds-text-primary)] hover:bg-[var(--ds-surface-subtle-hover)]'
+                <div className="flex items-stretch">
+                    {onDragStart && (
+                        <div
+                            className="px-2 flex items-center justify-center cursor-grab active:cursor-grabbing bg-[var(--ds-surface-subtle)] border-r border-[var(--ds-border-default)] text-[var(--ds-text-muted)] hover:text-[var(--ds-text-primary)] transition-colors"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            title="Arrastar para reordenar"
+                        >
+                            <GripVertical size={ICON_SIZES.sm} />
+                        </div>
                     )}
-                    style={customColor ? { backgroundColor: customColor } : undefined}
-                    onClick={() => toggleCollapse(itemId)}
-                >
-                    <span className="flex items-center gap-2 text-xs sm:text-sm font-bold min-w-0 truncate">
-                        {isCollapsed ? <ChevronRight size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
-                        {Icon && <Icon size={14} className="shrink-0" />}
-                        <span className="truncate">{title}</span>
-                    </span>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                        {extraAction}
+                    <div
+                        className="flex-1 min-w-0 px-3 py-2.5 flex items-start justify-between gap-2 cursor-pointer select-none bg-[var(--ds-surface-subtle)] text-[var(--ds-text-primary)] hover:bg-[var(--ds-surface-subtle-hover)] transition-colors"
+                        onClick={() => toggleCollapse(itemId)}
+                    >
+                        <span className="flex items-start gap-2 text-xs sm:text-sm font-bold min-w-0 flex-1 leading-snug">
+                            <span className="mt-0.5 flex items-center gap-1.5 shrink-0">
+                                {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                                {Icon && <Icon size={14} style={customColor ? { color: customColor } : undefined} />}
+                            </span>
+                            <span className="min-w-0 break-words whitespace-normal">{title}</span>
+                        </span>
 
-                        {auditData && (
-                            <AuditInfo
-                                createdBy={auditData.createdBy}
-                                createdAt={auditData.createdAt}
-                                modifiedBy={auditData.modifiedBy}
-                                modifiedAt={auditData.modifiedAt}
-                                mode="popover"
-                            />
-                        )}
+                        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                            {extraAction}
 
-                        {onEdit && (
+                            {auditData && (
+                                <AuditInfo
+                                    createdBy={auditData.createdBy}
+                                    createdAt={auditData.createdAt}
+                                    modifiedBy={auditData.modifiedBy}
+                                    modifiedAt={auditData.modifiedAt}
+                                    mode="popover"
+                                />
+                            )}
+
+                            {onEdit && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (pendingConn) return;
+                                        onEdit();
+                                    }}
+                                    className={cn(
+                                        'p-1.5 rounded-md text-[var(--ds-text-muted)] hover:text-[var(--ds-text-accent)] hover:bg-[var(--ds-surface-card)] transition-colors',
+                                        pendingConn && 'opacity-50 cursor-not-allowed'
+                                    )}
+                                    title="Editar"
+                                >
+                                    <Edit3 size={12} />
+                                </button>
+                            )}
+
                             <button
                                 type="button"
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     if (pendingConn) return;
-                                    onEdit();
+                                    onDelete(itemId);
                                 }}
                                 className={cn(
-                                    'p-1.5 rounded-md transition-colors',
-                                    customColor
-                                        ? 'text-white/90 hover:bg-black/20'
-                                        : 'text-[var(--ds-text-muted)] hover:text-[var(--ds-text-accent)] hover:bg-[var(--ds-surface-card)]',
+                                    'p-1.5 rounded-md text-[var(--ds-error-text)] hover:bg-[var(--ds-error-bg)] transition-colors',
                                     pendingConn && 'opacity-50 cursor-not-allowed'
                                 )}
-                                title="Renomear"
+                                title="Excluir"
                             >
-                                <Edit3 size={12} />
+                                <Trash2 size={12} />
                             </button>
-                        )}
-
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                if (pendingConn) return;
-                                onDelete(itemId);
-                            }}
-                            className={cn(
-                                'p-1.5 rounded-md transition-colors',
-                                customColor
-                                    ? 'text-white/90 hover:bg-black/20'
-                                    : 'text-[var(--ds-error-text)] hover:bg-[var(--ds-error-bg)]',
-                                pendingConn && 'opacity-50 cursor-not-allowed'
-                            )}
-                            title="Excluir"
-                        >
-                            <Trash2 size={12} />
-                        </button>
+                        </div>
                     </div>
                 </div>
-            </div>
 
             {!isCollapsed && (
                 <div className="bg-[var(--ds-surface-card)] border-t border-[var(--ds-border-default)]">
@@ -1164,12 +1172,61 @@ export const PortRow = ({
 };
 
 // ============================================================================
+// SEÇÃO COLAPSÁVEL DE CATEGORIA (ATIVOS, DIO, SPLITTERS, CABOS)
+// Inicia sempre recolhida; expande/recolhe ao clicar no cabeçalho da seção
+// ============================================================================
+
+export const CollapsibleSection = ({
+    sectionKey,
+    title,
+    count = 0,
+    icon: Icon,
+    isExpanded = false,
+    onToggle,
+    children,
+}) => {
+    if (count === 0) return null;
+
+    return (
+        <section className="space-y-2.5">
+            <button
+                type="button"
+                onClick={() => onToggle(sectionKey)}
+                aria-expanded={isExpanded}
+                className="w-full py-1.5 flex items-center gap-2.5 group select-none text-left"
+            >
+                <span className="flex items-center gap-1.5 text-xs font-black uppercase tracking-[0.18em] text-[var(--ds-text-secondary)] group-hover:text-[var(--ds-text-primary)] transition-colors shrink-0">
+                    {isExpanded ? (
+                        <ChevronDown size={15} className="text-[var(--ds-text-accent)] shrink-0" />
+                    ) : (
+                        <ChevronRight size={15} className="text-[var(--ds-text-muted)] group-hover:text-[var(--ds-text-accent)] transition-colors shrink-0" />
+                    )}
+                    {Icon && <Icon size={13} className="text-[var(--ds-text-accent)] shrink-0" />}
+                    <span>{title}</span>
+                </span>
+
+                <span className="flex-1 h-px bg-[var(--ds-border-default)] group-hover:bg-[var(--ds-border-hover)] transition-colors" />
+
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-[var(--ds-brand-soft-bg)] border border-[var(--ds-brand-soft-border)] text-[var(--ds-text-accent)] shrink-0">
+                    {count}
+                </span>
+            </button>
+
+            {isExpanded && <div>{children}</div>}
+        </section>
+    );
+};
+
+// ============================================================================
 // SEÇÃO COMPARTILHADA DE CABOS CONECTADOS AO NÓ (BOX, POP, TOWER)
 // ============================================================================
 
 export const ConnectedCablesSection = ({
     nodeId,
     cables,
+    isMaximized = false,
+    isExpanded = false,
+    onToggle,
     collapsedGroups,
     toggleCollapse,
     pendingConn,
@@ -1182,11 +1239,15 @@ export const ConnectedCablesSection = ({
     if (!cables || cables.length === 0) return null;
 
     return (
-        <div className="mt-6 space-y-3">
-            <div className="flex items-center justify-between">
-                <h4 className={DS.text.eyebrow}>Cabos Conectados ({cables.length})</h4>
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <CollapsibleSection
+            sectionKey="cables"
+            title="Cabos"
+            count={cables.length}
+            icon={Route}
+            isExpanded={isExpanded}
+            onToggle={onToggle}
+        >
+            <div className={cn('grid grid-cols-1 gap-3', isMaximized && 'lg:grid-cols-2')}>
                 {cables.map((c, index) => (
                     <CollapsibleGroup
                         key={c.id}
@@ -1224,6 +1285,113 @@ export const ConnectedCablesSection = ({
                     </CollapsibleGroup>
                 ))}
             </div>
+        </CollapsibleSection>
+    );
+};
+
+// ============================================================================
+// BOTÃO FLUTUANTE DE ADICIONAR (FAB) COM MENU PARA CIMA
+// - Quando há apenas 1 opção: clica e aciona diretamente a adição (sem menu)
+// - Quando há múltiplas opções: abre menu flutuante para cima com os itens
+// ============================================================================
+
+export const FloatingAddMenu = ({ options = [], onSelect }) => {
+    const [isOpen, setIsOpen] = useState(false);
+    const wrapperRef = useRef(null);
+
+    const isSingleOption = options.length === 1;
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const handleClickOutside = (e) => {
+            if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+                setIsOpen(false);
+            }
+        };
+        const handleKeyDown = (e) => {
+            if (hasOpenModals()) return;
+            if (e.key === 'Escape') setIsOpen(false);
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        window.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            window.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [isOpen]);
+
+    if (!options || options.length === 0) return null;
+
+    const handleMainClick = () => {
+        if (isSingleOption) {
+            onSelect(options[0]);
+            return;
+        }
+        setIsOpen((prev) => !prev);
+    };
+
+    return (
+        <div ref={wrapperRef} className={DS.fabMenu.wrapper}>
+            {!isSingleOption && isOpen && (
+                <div className={DS.fabMenu.panel} role="menu">
+                    {options.map((opt) => {
+                        const OptIcon = opt.icon;
+                        return (
+                            <button
+                                key={opt.type}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                    setIsOpen(false);
+                                    onSelect(opt);
+                                }}
+                                className={DS.fabMenu.item}
+                            >
+                                {OptIcon && (
+                                    <OptIcon
+                                        size={ICON_SIZES.sm}
+                                        className="text-[var(--ds-text-accent)] shrink-0"
+                                    />
+                                )}
+                                <span>{opt.label || opt.type}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
+            <button
+                type="button"
+                onClick={handleMainClick}
+                className={DS.fabMenu.button}
+                title={
+                    isSingleOption
+                        ? `Adicionar ${options[0].label || options[0].type}`
+                        : isOpen
+                            ? 'Fechar opções'
+                            : 'Adicionar item'
+                }
+                aria-label={
+                    isSingleOption
+                        ? `Adicionar ${options[0].label || options[0].type}`
+                        : 'Adicionar item'
+                }
+                aria-expanded={!isSingleOption ? isOpen : undefined}
+                aria-haspopup={!isSingleOption ? 'menu' : undefined}
+            >
+                {isSingleOption && options[0].icon ? (
+                    React.createElement(options[0].icon, { size: 22 })
+                ) : (
+                    <Plus
+                        size={22}
+                        strokeWidth={2.75}
+                        className={cn(
+                            'transition-transform duration-200',
+                            !isSingleOption && isOpen && 'rotate-45'
+                        )}
+                    />
+                )}
+            </button>
         </div>
     );
 };

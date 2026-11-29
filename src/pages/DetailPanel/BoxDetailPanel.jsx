@@ -6,17 +6,23 @@
 import React from 'react';
 import { ITEM_TYPES } from '../../config/constants';
 import { SplitterIcon } from '../../components/icons';
-import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
+import { DS, cn } from '../../theme/designSystem';
 
 import ConnectionWorkbench from './ConnectionWorkbench';
 import {
     useDetailPanelState,
     DetailHeader,
     CollapsibleGroup,
+    CollapsibleSection,
     PortRow,
     ConnectedCablesSection,
+    FloatingAddMenu,
     DetailAuxModals,
 } from './shared';
+
+const BOX_DEVICE_OPTIONS = [
+    { type: 'SPLITTER', label: 'Splitter', icon: SplitterIcon, ports: 8 },
+];
 
 const BoxDetailPanel = (props) => {
     const {
@@ -97,46 +103,29 @@ const BoxDetailPanel = (props) => {
             />
 
             {state.viewMode === 'REPORT' ? (
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                    {/* Toolbar dedicada à Caixa: adicionar Splitter */}
-                    <div className="shrink-0 px-4 sm:px-6 py-3 bg-[var(--ds-surface-card)] border-b border-[var(--ds-border-default)] flex items-center justify-between gap-3">
-                        <span className={DS.text.eyebrow}>
-                            Splitters &amp; Fusões ({splitters.length})
-                        </span>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                openAddModal({
-                                    mode: 'SPLITTER',
-                                    itemType: 'SPLITTER',
-                                    parentId: item.id,
-                                    defaultName: `SPLITTER ${splitters.length + 1}`,
-                                    defaultPorts: 8,
-                                })
-                            }
-                            className={cn(DS.button.primary, 'py-2 px-4 text-xs')}
-                        >
-                            <SplitterIcon size={ICON_SIZES.sm} />
-                            <span>+ Splitter</span>
-                        </button>
-                    </div>
-
+                <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
                     {/* Área rolável de Splitters e Cabos */}
-                    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
+                    <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-24">
                         {splitters.length === 0 && cables.length === 0 ? (
                             <div className="py-12 text-center rounded-xl border border-dashed border-[var(--ds-border-default)] bg-[var(--ds-surface-card)]">
                                 <p className={DS.text.secondary}>
                                     Nenhum splitter ou cabo conectado nesta caixa ainda.
                                 </p>
                                 <p className={cn(DS.text.muted, 'mt-1')}>
-                                    Adicione um splitter acima ou conecte cabos pelo mapa.
+                                    Toque no botão + no canto inferior direito para adicionar um splitter.
                                 </p>
                             </div>
                         ) : (
-                            <>
-                                {splitters.length > 0 && (
-                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                            <div className="space-y-3">
+                                <CollapsibleSection
+                                    sectionKey="splitters"
+                                    title="Splitters"
+                                    count={splitters.length}
+                                    icon={SplitterIcon}
+                                    isExpanded={state.expandedSections.has('splitters')}
+                                    onToggle={state.toggleSection}
+                                >
+                                    <div className={cn('grid grid-cols-1 gap-3', props.isMaximized && 'lg:grid-cols-2')}>
                                         {splitters.map((d, index) => (
                                             <CollapsibleGroup
                                                 key={d.id}
@@ -193,11 +182,14 @@ const BoxDetailPanel = (props) => {
                                             </CollapsibleGroup>
                                         ))}
                                     </div>
-                                )}
+                                </CollapsibleSection>
 
                                 <ConnectedCablesSection
                                     nodeId={item.id}
                                     cables={cables}
+                                    isMaximized={props.isMaximized}
+                                    isExpanded={state.expandedSections.has('cables')}
+                                    onToggle={state.toggleSection}
                                     collapsedGroups={state.collapsedGroups}
                                     toggleCollapse={state.toggleCollapse}
                                     pendingConn={pendingConn}
@@ -207,9 +199,23 @@ const BoxDetailPanel = (props) => {
                                     onDelete={onDelete}
                                     portRowProps={portRowProps}
                                 />
-                            </>
+                            </div>
                         )}
                     </div>
+
+                    {/* Botão flutuante direto (opção única: Splitter) */}
+                    <FloatingAddMenu
+                        options={BOX_DEVICE_OPTIONS}
+                        onSelect={(opt) =>
+                            openAddModal({
+                                mode: 'SPLITTER',
+                                itemType: opt.type,
+                                parentId: item.id,
+                                defaultName: `${opt.type} ${splitters.length + 1}`,
+                                defaultPorts: opt.ports,
+                            })
+                        }
+                    />
                 </div>
             ) : (
                 <ConnectionWorkbench

@@ -29,7 +29,7 @@ import { Dialog } from '@capacitor/dialog';
 // Biblioteca de ícones SVG modernos e leves utilizados em toda a interface
 import {
     Box, Scissors, User, ArrowRightLeft, X, Search, MapPin, Info, Tag,
-    PenTool, RefreshCw, Check
+    PenTool, RefreshCw, Check, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import LoadingFiber from '../../components/loadingfiber';
 
@@ -86,6 +86,7 @@ import DetailPanel from '../DetailPanel'; // Painel lateral de detalhes
 import { LoadScreen } from '../../components/LoadScreen';
 import { InitialSplashScreen } from '../../components/InitialSplashScreen';
 import { ModalPortal, hasOpenModals } from '../../components/ModalPortal';
+import { DS, cn } from '../../theme/designSystem';
 import InstallPwaPopup from '../../components/InstallPwaPopup';
 import TagsFilterPanel from '../../components/TagsFilterPanel';
 import ProjectTagsModal from '../../components/modals/ProjectTagsModal';
@@ -280,7 +281,8 @@ const App = () => {
     // --- ESTADOS DE INTERFACE ---
     const [pendingConn, setPendingConn] = useState(null); //Conexao pendente
     const [detailId, setDetailId] = useState(null);
-    const [cableDrawerId, setCableDrawerId] = useState(null); // Mantém o cabo montado durante a animação de saída pela direita
+    const [rightDrawerId, setRightDrawerId] = useState(null); // Mantém Cabo/POP/CTO/CEO/Torre montado durante a animação de saída pela direita
+    const [isNodePanelMaximized, setIsNodePanelMaximized] = useState(false); // Expande lateralmente POP/CTO/CEO/Torre no desktop
 
     const [modalConfig, setModalConfig] = useState(null); //Define se o creationModal está trabalhando com nós, cabos ou itens
     const [editModalConfig, setEditModalConfig] = useState(null); //Define se o modal de edição está trabalhando com nós, cabos ou itens
@@ -1427,9 +1429,9 @@ const App = () => {
     // 1. Clique no Fundo do Mapa (Adicionar Nó)
     const handleMapBgClick = (latlng) => {
         if (!latlng) {
-            // Mantém o drawer de cabo persistente ao clicar no mapa (fecha apenas pelo botão de fechar)
+            // Mantém drawers laterais (Cabo, POP, CTO, CEO, Torre) persistentes ao clicar no mapa (fecham apenas pelo botão X)
             const currentDetailed = detailId ? items.find((i) => i.id === detailId) : null;
-            if (currentDetailed?.type !== 'CABLE') {
+            if (!currentDetailed || ['POST', 'OBJECT', 'AREA'].includes(currentDetailed.type)) {
                 setDetailId(null);
             }
             return;
@@ -4438,21 +4440,43 @@ const App = () => {
         return () => clearTimeout(timer);
     }, [user, isLoading]);
 
-    // Sincroniza o ID do drawer lateral de cabo para manter a animação suave de abertura e fechamento (direita <-> esquerda)
+    // Sincroniza o drawer lateral direito (Cabo, POP, CTO, CEO e Torre) com abertura da direita para a esquerda
     const detailedItem = detailId ? items.find((i) => i.id === detailId) : null;
     const isCableDrawerOpen = Boolean(detailedItem && !detailedItem._readOnly && detailedItem.type === 'CABLE');
+    const isNodeDrawerOpen = Boolean(
+        detailedItem && !detailedItem._readOnly && !['CABLE', 'POST', 'OBJECT', 'AREA'].includes(detailedItem.type)
+    );
+    const isRightDrawerOpen = isCableDrawerOpen || isNodeDrawerOpen;
 
     useEffect(() => {
-        if (isCableDrawerOpen && detailedItem?.id) {
-            setCableDrawerId(detailedItem.id);
+        if (isRightDrawerOpen && detailedItem?.id) {
+            setRightDrawerId(detailedItem.id);
+            // Ao trocar para um cabo, garante que não fique maximizado
+            if (detailedItem.type === 'CABLE') {
+                setIsNodePanelMaximized(false);
+            }
             return;
         }
-        if (!cableDrawerId) return;
+        if (!rightDrawerId) return;
         const timer = setTimeout(() => {
-            setCableDrawerId(null);
+            setRightDrawerId(null);
+            setIsNodePanelMaximized(false);
         }, 300);
         return () => clearTimeout(timer);
-    }, [isCableDrawerOpen, detailedItem?.id, cableDrawerId]);
+    }, [isRightDrawerOpen, detailedItem?.id, detailedItem?.type, rightDrawerId]);
+
+    // Fecha o painel de nó maximizado ao pressionar ESC (quando não houver sub-modal aberto na frente)
+    useEffect(() => {
+        if (!isNodeDrawerOpen || !isNodePanelMaximized) return;
+        const handleEsc = (e) => {
+            if (hasOpenModals()) return;
+            if (e.key === 'Escape') {
+                setIsNodePanelMaximized(false);
+            }
+        };
+        window.addEventListener('keydown', handleEsc);
+        return () => window.removeEventListener('keydown', handleEsc);
+    }, [isNodeDrawerOpen, isNodePanelMaximized]);
 
     // --- 1. TELA DE BOOT INICIAL (ESTILO INSTAGRAM — MODO ESCURO FIXO) ---
     if (authLoading || !splashMinTimeElapsed) {
@@ -4664,18 +4688,18 @@ const App = () => {
                                 setInteractionMode('SELECT');
                             }}
                             isLeftPanelOpen={isProjectManagerOpen}
-                            isRightPanelOpen={isCableDrawerOpen}
+                            isRightPanelOpen={isRightDrawerOpen && !isNodePanelMaximized}
 
                         />
                     </div>
                 </div>
 
-                {/* CAMADA DE CONTROLES FLUTUANTES (Empurrada pela esquerda com Projetos e pela direita com Cabo no desktop) */}
+                {/* CAMADA DE CONTROLES FLUTUANTES (Empurrada pela esquerda com Projetos e pela direita com o Drawer Direito no desktop) */}
                 <div
                     className={`absolute inset-y-0 z-[40] pointer-events-none transition-[left,right] duration-300 ease-in-out ${
                         isProjectManagerOpen ? 'left-0 md:left-[23rem]' : 'left-0'
                     } ${
-                        isCableDrawerOpen ? 'right-0 md:right-[24rem]' : 'right-0'
+                        isRightDrawerOpen && !isNodePanelMaximized ? 'right-0 md:right-[24rem]' : 'right-0'
                     }`}
                 >
 
@@ -4900,58 +4924,77 @@ const App = () => {
                     </ModalPortal>
                 )}
 
-                {/* Painel Lateral Direito dedicado a CABOS (espelho do ProjectManagerModal: abre da direita para a esquerda) */}
+                {/* Painel Lateral Direito unificado (Cabos, POP, CTO, CEO e Torre):
+                    - Abre da direita para a esquerda em todas as telas
+                    - Em POP/CTO/CEO/Torre no desktop, exibe alça lateral esquerda para maximizar/restaurar lateralmente */}
                 <div
-                    className={`fixed inset-y-0 right-0 z-[100] h-full w-full md:w-[24rem] bg-[var(--ds-surface-page)] md:border-l border-[var(--ds-border-default)] flex flex-col overflow-hidden transition-all duration-300 ease-in-out transform ${
-                        isCableDrawerOpen
-                            ? 'translate-x-0 pointer-events-auto shadow-2xl'
-                            : 'translate-x-full pointer-events-none shadow-none'
-                    }`}
-                >
-                    {cableDrawerId && (
-                        <DetailPanel
-                            itemId={cableDrawerId}
-                            items={items}
-                            connections={connections}
-                            portLabels={portLabels}
-                            signalNames={signalNames}
-                            setConnections={setConnections}
-                            setItems={setItems}
-                            close={() => setDetailId(null)}
-                            openAddModal={setModalConfig}
-                            onEditRequest={renameItem}
-                            onGenericEditRequest={openEditModal}
-                            onConfirmRequest={openConfirm}
-                            onAlertRequest={openAlert}
-                            saveConnection={saveConnection}
-                            deleteConnectionDB={deleteConnectionDB}
-                            updateLabelDB={updateLabelDB}
-                            updateSignalDB={updateSignalDB}
-                            saveItem={saveItem}
-                            deleteItemDB={deleteItemDB}
-                            pendingConn={pendingConn}
-                            setPendingConn={setPendingConn}
-                            onInfoRequest={openInfoModal}
-                            onDelete={(id) => deleteItem(id)}
-                            onOpenPhotos={(item) => setPhotoModalData(item)}
-                            onAddSlotRequest={(item, type) => { const nextIndex = type === 'OLT' ? (item.interfaces?.length || 0) : (item.cards?.length || 0); setSlotModalConfig({ item, type, nextIndex }); }}
-                            onSplitCable={splitCable}
-                            onTraceRequest={handleTraceSignal}
-                            onOpenNotes={(item) => setNotesModalConfig({ itemId: item.id, title: `Nota: ${item.name}`, initialNotes: item.notes, onSave: (newText) => { saveItem({ ...item, notes: newText }); setNotesModalConfig(null); }, onClose: () => setNotesModalConfig(null) })}
-                        />
+                    className={cn(
+                        DS.drawer.right,
+                        isNodeDrawerOpen && isNodePanelMaximized ? DS.drawer.rightMaximized : DS.drawer.rightDocked,
+                        isRightDrawerOpen ? DS.drawer.rightOpen : DS.drawer.rightClosed
                     )}
+                >
+                    {/* Alça centralizada verticalmente na borda esquerda (apenas desktop + POP/CTO/CEO/Torre) */}
+                    {isNodeDrawerOpen && (
+                        <button
+                            type="button"
+                            onClick={() => setIsNodePanelMaximized((prev) => !prev)}
+                            className={cn(
+                                DS.drawer.expandHandle,
+                                isNodePanelMaximized ? 'left-1.5' : '-left-3.5'
+                            )}
+                            title={isNodePanelMaximized ? 'Restaurar painel lateral' : 'Maximizar painel'}
+                            aria-label={isNodePanelMaximized ? 'Restaurar painel lateral' : 'Maximizar painel'}
+                        >
+                            {isNodePanelMaximized ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+                        </button>
+                    )}
+
+                    <div className="flex-1 flex flex-col w-full h-full overflow-hidden">
+                        {rightDrawerId && (
+                            <DetailPanel
+                                itemId={rightDrawerId}
+                                isMaximized={isNodePanelMaximized}
+                                items={items}
+                                connections={connections}
+                                portLabels={portLabels}
+                                signalNames={signalNames}
+                                setConnections={setConnections}
+                                setItems={setItems}
+                                close={() => {
+                                    setDetailId(null);
+                                    setPendingConn(null);
+                                }}
+                                openAddModal={setModalConfig}
+                                onEditRequest={renameItem}
+                                onGenericEditRequest={openEditModal}
+                                onConfirmRequest={openConfirm}
+                                onAlertRequest={openAlert}
+                                saveConnection={saveConnection}
+                                deleteConnectionDB={deleteConnectionDB}
+                                updateLabelDB={updateLabelDB}
+                                updateSignalDB={updateSignalDB}
+                                saveItem={saveItem}
+                                deleteItemDB={deleteItemDB}
+                                pendingConn={pendingConn}
+                                setPendingConn={setPendingConn}
+                                onInfoRequest={openInfoModal}
+                                onDelete={(id) => deleteItem(id)}
+                                onOpenPhotos={(item) => setPhotoModalData(item)}
+                                onAddSlotRequest={(item, type) => { const nextIndex = type === 'OLT' ? (item.interfaces?.length || 0) : (item.cards?.length || 0); setSlotModalConfig({ item, type, nextIndex }); }}
+                                onSplitCable={splitCable}
+                                onTraceRequest={handleTraceSignal}
+                                onOpenNotes={(item) => setNotesModalConfig({ itemId: item.id, title: `Nota: ${item.name}`, initialNotes: item.notes, onSave: (newText) => { saveItem({ ...item, notes: newText }); setNotesModalConfig(null); }, onClose: () => setNotesModalConfig(null) })}
+                            />
+                        )}
+                    </div>
                 </div>
 
-                {/* Painel de Detalhes (Nós: Box, POP, Tower e GenericModal) */}
+                {/* GenericModal (Poste, Objeto, Área) */}
                 {detailId && (() => {
                     if (!detailedItem) return null;
-                    // GUARD: Bloqueia detail panel para itens de projetos restritos
                     if (detailedItem._readOnly) {
                         setDetailId(null);
-                        return null;
-                    }
-                    // Cabos são renderizados no drawer lateral direito acima
-                    if (detailedItem.type === 'CABLE') {
                         return null;
                     }
                     if (detailedItem.type === 'POST' || detailedItem.type === 'OBJECT' || detailedItem.type === 'AREA') {
@@ -4973,49 +5016,7 @@ const App = () => {
                             </ModalPortal>
                         );
                     }
-                    return (
-                        <ModalPortal
-                            isOpen={true}
-                            onClose={() => {
-                                setDetailId(null);
-                                setPendingConn(null);
-                            }}
-                        >
-                            <div className="fixed inset-0 bg-[var(--ds-surface-page)] flex flex-col transition-transform overflow-hidden">
-                                <DetailPanel
-                                    // onOTDR={handleOTDR}
-                                    itemId={detailId}
-                                    items={items}
-                                    connections={connections}
-                                    portLabels={portLabels}
-                                    signalNames={signalNames}
-                                    setConnections={setConnections}
-                                    setItems={setItems}
-                                    /*setPortLabels={setPortLabels}*/
-                                    close={() => setDetailId(null)}
-                                    openAddModal={setModalConfig}
-                                    onEditRequest={renameItem}
-                                    onGenericEditRequest={openEditModal}
-                                    onConfirmRequest={openConfirm}
-                                    onAlertRequest={openAlert}
-                                    saveConnection={saveConnection}
-                                    deleteConnectionDB={deleteConnectionDB}
-                                    updateLabelDB={updateLabelDB}
-                                    updateSignalDB={updateSignalDB}
-                                    saveItem={saveItem}
-                                    deleteItemDB={deleteItemDB}
-                                    pendingConn={pendingConn}
-                                    setPendingConn={setPendingConn}
-                                    onInfoRequest={openInfoModal}
-                                    onDelete={(id) => deleteItem(id)}
-                                    onOpenPhotos={(item) => setPhotoModalData(item)}
-                                    onAddSlotRequest={(item, type) => { const nextIndex = type === 'OLT' ? (item.interfaces?.length || 0) : (item.cards?.length || 0); setSlotModalConfig({ item, type, nextIndex }); }}
-                                    onSplitCable={splitCable}
-                                    onTraceRequest={handleTraceSignal}
-                                    onOpenNotes={(item) => setNotesModalConfig({ itemId: item.id, title: `Nota: ${item.name}`, initialNotes: item.notes, onSave: (newText) => { saveItem({ ...item, notes: newText }); setNotesModalConfig(null); }, onClose: () => setNotesModalConfig(null) })} />
-                            </div>
-                        </ModalPortal>
-                    );
+                    return null;
                 })()}
 
                 {/* 6. MODAIS EXISTENTES E INPUTS INVISÍVEIS */}
