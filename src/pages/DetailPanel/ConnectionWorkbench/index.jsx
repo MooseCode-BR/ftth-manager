@@ -35,8 +35,11 @@ const ConnectionWorkbench = ({
     deleteConnectionDB,
     onAlertRequest,
     saveItem,
+    saveItemSilent,
     onFullscreenChange,
     onConfirmRequest,
+    hasBottomDraftBar = false,
+    isReadOnly = false,
 }) => {
     // --- Estados leves de UI (não mudam durante pan/zoom/drag) ---
     const [collapsedCards, setCollapsedCards] = useState(() => new Set());
@@ -101,8 +104,10 @@ const ConnectionWorkbench = ({
     const isDarkRef = useRef(isDarkMode);
     isDarkRef.current = isDarkMode;
 
-    // --- Inicializa posições padrão para itens sem coordenadas ---
+    // --- Inicializa posições padrão para itens sem coordenadas (sem sujar o histórico) ---
     useEffect(() => {
+        const persistInit = saveItemSilent || saveItem;
+        if (!persistInit) return;
         const currentDevs = items.filter((i) => i.parentId === item.id);
         const currentCabs = items.filter(
             (i) => (i.fromNode === item.id || i.toNode === item.id) && i.type === 'CABLE'
@@ -110,7 +115,7 @@ const ConnectionWorkbench = ({
 
         currentDevs.forEach((d, idx) => {
             if (d.x === undefined || d.y === undefined) {
-                saveItem({
+                persistInit({
                     ...d,
                     x: 48 + (idx % 3) * 240,
                     y: 48 + Math.floor(idx / 3) * 280,
@@ -121,13 +126,13 @@ const ConnectionWorkbench = ({
             const isSource = c.fromNode === item.id;
             const posKey = isSource ? 'localPosA' : 'localPosB';
             if (!c[posKey]) {
-                saveItem({
+                persistInit({
                     ...c,
                     [posKey]: { x: 48 + idx * 160, y: 380 },
                 });
             }
         });
-    }, [item.id, items, saveItem]);
+    }, [item.id, items, saveItem, saveItemSilent]);
 
     // --- 1. Índices O(1) memoizados ---
     const { devs, cabs } = useMemo(() => {
@@ -623,6 +628,27 @@ const ConnectionWorkbench = ({
         });
     }, []);
 
+    const handleRotateCard = useCallback(
+        (nodeId, isCable = false, isSource = true) => {
+            if (isReadOnly) return;
+            if (isCable) {
+                const cab = items.find((i) => i.id === nodeId);
+                if (!cab) return;
+                const field = isSource ? 'localRotA' : 'localRotB';
+                const currentRot = Number(cab[field]) || 0;
+                const nextRot = (currentRot + 90) % 360;
+                saveItem({ ...cab, [field]: nextRot });
+            } else {
+                const dev = items.find((i) => i.id === nodeId);
+                if (!dev) return;
+                const currentRot = Number(dev.wbRotation) || 0;
+                const nextRot = (currentRot + 90) % 360;
+                saveItem({ ...dev, wbRotation: nextRot });
+            }
+        },
+        [isReadOnly, items, saveItem]
+    );
+
     const toggleFullscreen = useCallback(() => {
         setIsFullscreen((f) => {
             const next = !f;
@@ -645,7 +671,7 @@ const ConnectionWorkbench = ({
 
     const requestDisconnect = useCallback(
         (connId) => {
-            if (!connId) return;
+            if (isReadOnly || !connId) return;
             onConfirmRequest(
                 'Remover Conexão',
                 'Deseja realmente remover esta conexão?',
@@ -658,7 +684,7 @@ const ConnectionWorkbench = ({
                 () => setDragLine(null)
             );
         },
-        [onConfirmRequest, deleteConnectionDB]
+        [isReadOnly, onConfirmRequest, deleteConnectionDB]
     );
 
     const attemptConnection = useCallback(
@@ -694,6 +720,7 @@ const ConnectionWorkbench = ({
 
     const handlePortSelect = useCallback(
         (portInfo) => {
+            if (isReadOnly) return;
             const key = getPortKey(portInfo.item.id, portInfo.portIndex, portInfo.side);
             const existingConn = connectionByPortKey.get(key);
             const activeDrag = dragLineRef.current;
@@ -724,6 +751,7 @@ const ConnectionWorkbench = ({
 
     // --- 7. Pointer Engine unificado (PC + Smartphones: Pan, Pinch-to-Zoom, Drag Node, Hit-Test) ---
     const handleStartNodeDrag = useCallback((e, nodeId, isCable = false, isSource = true) => {
+        if (isReadOnly) return;
         if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
         e.stopPropagation();
 
@@ -1085,6 +1113,7 @@ const ConnectionWorkbench = ({
                             device={d}
                             ports={portsByItemId.get(d.id) || []}
                             position={nodePosMapRef.current.get(d.id) || { x: d.x || 0, y: d.y || 0 }}
+                            rotation={Number(d.wbRotation) || 0}
                             isCollapsed={collapsedCards.has(d.id)}
                             collapsedCards={collapsedCards}
                             isDragging={draggingNodeId === d.id}
@@ -1094,6 +1123,7 @@ const ConnectionWorkbench = ({
                             signalByPortKey={signalByPortKey}
                             showTags={showTags}
                             onToggleCard={toggleCard}
+                            onRotateCard={handleRotateCard}
                             onStartNodeDrag={handleStartNodeDrag}
                             onPortSelect={handlePortSelect}
                         />
@@ -1102,6 +1132,7 @@ const ConnectionWorkbench = ({
                     {cabs.map((c) => {
                         const isSource = c.fromNode === item.id;
                         const fallbackPos = isSource ? (c.localPosA || { x: 0, y: 0 }) : (c.localPosB || { x: 0, y: 0 });
+                        const cabRotation = Number(isSource ? c.localRotA : c.localRotB) || 0;
                         return (
                             <CableCard
                                 key={c.id}
@@ -1109,6 +1140,7 @@ const ConnectionWorkbench = ({
                                 isSource={isSource}
                                 ports={portsByItemId.get(c.id) || []}
                                 position={nodePosMapRef.current.get(c.id) || fallbackPos}
+                                rotation={cabRotation}
                                 isCollapsed={collapsedCards.has(c.id)}
                                 isDragging={draggingNodeId === c.id}
                                 dragSourceKey={dragLine?.startKey || null}
@@ -1117,6 +1149,7 @@ const ConnectionWorkbench = ({
                                 signalByPortKey={signalByPortKey}
                                 showTags={showTags}
                                 onToggleCard={toggleCard}
+                                onRotateCard={handleRotateCard}
                                 onStartNodeDrag={handleStartNodeDrag}
                                 onPortSelect={handlePortSelect}
                             />
@@ -1125,11 +1158,13 @@ const ConnectionWorkbench = ({
                 </div>
             </div>
 
-            {/* Inspector HUD compacto na base (detalhes da conexão sem cobrir fibras) */}
+            {/* Inspector HUD compacto na base (sobe dinamicamente acima da barra e do banner de comparação) */}
             <ConnectionInspectorHud
                 connectionDetails={activeConnectionDetails}
                 isPinned={Boolean(selectedLineId)}
-                onDisconnect={requestDisconnect}
+                hasBottomDraftBar={hasBottomDraftBar}
+                isComparingOriginal={isReadOnly}
+                onDisconnect={isReadOnly ? undefined : requestDisconnect}
                 onClose={() => {
                     setSelectedLineId(null);
                     setHoveredLineId(null);

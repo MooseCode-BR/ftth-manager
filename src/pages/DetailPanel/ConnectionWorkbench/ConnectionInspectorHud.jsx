@@ -29,6 +29,8 @@ const formatShortDate = (dateStr) => {
 const ConnectionInspectorHud = memo(({
     connectionDetails,
     isPinned,
+    hasBottomDraftBar = false,
+    isComparingOriginal = false,
     onDisconnect,
     onClose,
 }) => {
@@ -55,7 +57,14 @@ const ConnectionInspectorHud = memo(({
 
     return (
         <div
-            className="pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-40 flex justify-center px-3"
+            className={cn(
+                'pointer-events-none absolute inset-x-0 z-40 flex justify-center px-3 transition-all duration-200',
+                hasBottomDraftBar && isComparingOriginal
+                    ? 'bottom-[7.25rem] sm:bottom-[7.75rem]'
+                    : hasBottomDraftBar
+                        ? 'bottom-[4.5rem] sm:bottom-[5rem]'
+                        : 'bottom-3 sm:bottom-4'
+            )}
         >
             <div
                 onPointerDown={(e) => e.stopPropagation()}

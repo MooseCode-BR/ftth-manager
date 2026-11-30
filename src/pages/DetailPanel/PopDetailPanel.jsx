@@ -24,6 +24,9 @@ import {
     ConnectedCablesSection,
     FloatingAddMenu,
     DetailAuxModals,
+    SlidingTabViewport,
+    DraftActionBar,
+    ComparingOriginalBanner,
 } from './shared';
 
 const POP_DEVICE_OPTIONS = [
@@ -61,8 +64,13 @@ const PopDetailPanel = (props) => {
     } = props;
 
     const state = useDetailPanelState(props);
+    const effItems = state.effectiveItems;
+    const effConnections = state.effectiveConnections;
+    const effPortLabels = state.effectivePortLabels;
+    const effSignalNames = state.effectiveSignalNames;
+    const hasDraftBar = state.history.hasHistory || state.history.isComparing;
 
-    const devices = items
+    const devices = effItems
         .filter((i) => i.parentId === item.id)
         .sort((a, b) => (a.order || 0) - (b.order || 0));
 
@@ -71,62 +79,62 @@ const PopDetailPanel = (props) => {
     const dioDevices = devices.filter((d) => d.type === 'DIO');
     const splitterDevices = devices.filter((d) => d.type === 'SPLITTER');
 
-    const cables = items
+    const cables = effItems
         .filter((i) => (i.fromNode === item.id || i.toNode === item.id) && i.type === 'CABLE')
         .sort((a, b) => (a.order || 0) - (b.order || 0));
 
-    // CRUD de placas de OLT e cards de DIO
+    // CRUD de placas de OLT e cards de DIO (com suporte a Desfazer/Refazer)
     const addInterface = (id) => {
-        const it = items.find((x) => x.id === id);
-        if (it) onAddSlotRequest(it, 'OLT');
+        const it = effItems.find((x) => x.id === id);
+        if (it) onAddSlotRequest(it, 'OLT', state.draftSaveItem);
     };
     const removeInterface = (id, idx) =>
         onConfirmRequest('Remover', 'Excluir placa?', () => {
-            const it = items.find((x) => x.id === id);
+            const it = effItems.find((x) => x.id === id);
             if (it) {
                 const ni = [...it.interfaces];
                 ni.splice(idx, 1);
-                saveItem({ ...it, interfaces: ni });
+                state.draftSaveItem({ ...it, interfaces: ni });
             }
         });
     const renameInterface = (id, idx, cur) =>
         state.openRenameModal('Renomear Placa', cur, (v) => {
-            const it = items.find((x) => x.id === id);
+            const it = effItems.find((x) => x.id === id);
             if (it) {
                 const ni = [...it.interfaces];
                 ni[idx] = { ...ni[idx], name: v };
-                saveItem({ ...it, interfaces: ni });
+                state.draftSaveItem({ ...it, interfaces: ni });
             }
         });
 
     const addDioCard = (id) => {
-        const it = items.find((x) => x.id === id);
-        if (it) onAddSlotRequest(it, 'DIO');
+        const it = effItems.find((x) => x.id === id);
+        if (it) onAddSlotRequest(it, 'DIO', state.draftSaveItem);
     };
     const removeDioCard = (id, idx) =>
         onConfirmRequest('Remover', 'Excluir card e conexões?', () => {
-            const it = items.find((x) => x.id === id);
+            const it = effItems.find((x) => x.id === id);
             if (it && it.cards) {
                 const newCards = [...it.cards];
                 newCards.splice(idx, 1);
-                saveItem({ ...it, cards: newCards });
+                state.draftSaveItem({ ...it, cards: newCards });
             }
         });
     const renameDioCard = (id, idx, cur) =>
         state.openRenameModal('Renomear Card', cur, (v) => {
-            const it = items.find((x) => x.id === id);
+            const it = effItems.find((x) => x.id === id);
             if (it && it.cards) {
                 const newCards = [...it.cards];
                 newCards[idx] = { ...newCards[idx], name: v };
-                saveItem({ ...it, cards: newCards });
+                state.draftSaveItem({ ...it, cards: newCards });
             }
         });
 
     const portRowProps = {
-        items,
-        connections,
-        portLabels,
-        signalNames,
+        items: effItems,
+        connections: effConnections,
+        portLabels: effPortLabels,
+        signalNames: effSignalNames,
         pendingConn,
         portActionsExpanded: state.portActionsExpanded,
         togglePortActions: state.togglePortActions,
@@ -136,8 +144,8 @@ const PopDetailPanel = (props) => {
         disconnect: state.disconnect,
         onTraceRequest,
         onConfirmRequest,
-        deleteConnectionDB,
-        saveItem,
+        deleteConnectionDB: state.draftDeleteConnection,
+        saveItem: state.draftSaveItem,
     };
 
     const renderDeviceCard = (d, index, groupList) => (
@@ -155,7 +163,7 @@ const PopDetailPanel = (props) => {
             list={groupList}
             className={d.type === 'DIO' && props.isMaximized ? 'lg:col-span-2' : ''}
             onEdit={() => state.renameDevice(d.id, d.name)}
-            onDelete={onDelete}
+            onDelete={state.draftDeleteInternalItem}
             auditData={{
                 createdBy: d.createdBy,
                 createdAt: d.createdAt,
@@ -360,7 +368,7 @@ const PopDetailPanel = (props) => {
 
     return (
         <div
-            className={cn('flex flex-col h-full w-full', DS.surface.page)}
+            className={cn('relative flex flex-col h-full w-full', DS.surface.page)}
             onClick={() => {
                 if (pendingConn) setPendingConn(null);
             }}
@@ -379,14 +387,18 @@ const PopDetailPanel = (props) => {
                 onOpenPhotos={onOpenPhotos}
                 onDownloadReport={state.handleDownloadReport}
                 onDelete={onDelete}
-                onClose={() => {
-                    close();
-                    setPendingConn(null);
-                }}
+                onClose={() =>
+                    state.requestClose(() => {
+                        close();
+                        setPendingConn(null);
+                    })
+                }
             />
 
-            {state.viewMode === 'REPORT' ? (
-                <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
+            <SlidingTabViewport
+                viewMode={state.viewMode}
+                listContent={
+                    <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
                     {/* Área rolável das seções colapsáveis: Ativos -> DIO -> Splitters -> Cabos */}
                     <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-24">
                         {devices.length === 0 && cables.length === 0 ? (
@@ -465,6 +477,7 @@ const PopDetailPanel = (props) => {
                     {/* Botão flutuante com menu para cima (equipamentos do POP) */}
                     <FloatingAddMenu
                         options={POP_DEVICE_OPTIONS}
+                        lifted={hasDraftBar}
                         onSelect={(opt) =>
                             openAddModal({
                                 mode: opt.type === 'SPLITTER' ? 'SPLITTER' : 'INTERNAL_DEVICE',
@@ -472,32 +485,58 @@ const PopDetailPanel = (props) => {
                                 parentId: item.id,
                                 defaultName: `${opt.type} ${devices.length + 1}`,
                                 defaultPorts: opt.ports,
+                                onCustomSave: state.draftAddItem,
                             })
                         }
                     />
                 </div>
-            ) : (
-                <ConnectionWorkbench
-                    item={item}
-                    items={items}
-                    connections={connections}
-                    portLabels={portLabels}
-                    signalNames={signalNames}
-                    saveConnection={saveConnection}
-                    deleteConnectionDB={deleteConnectionDB}
-                    onAlertRequest={onAlertRequest}
-                    pendingConn={pendingConn}
-                    setPendingConn={setPendingConn}
-                    saveItem={saveItem}
-                    onFullscreenChange={state.handleFullscreenChange}
-                    onConfirmRequest={onConfirmRequest}
-                />
-            )}
+                }
+                connectionsContent={
+                    <ConnectionWorkbench
+                        item={item}
+                        items={effItems}
+                        connections={effConnections}
+                        portLabels={effPortLabels}
+                        signalNames={effSignalNames}
+                        saveConnection={state.draftSaveConnection}
+                        deleteConnectionDB={state.draftDeleteConnection}
+                        onAlertRequest={onAlertRequest}
+                        pendingConn={pendingConn}
+                        setPendingConn={setPendingConn}
+                        saveItem={state.draftSaveItem}
+                        saveItemSilent={saveItem}
+                        onFullscreenChange={state.handleFullscreenChange}
+                        onConfirmRequest={onConfirmRequest}
+                        hasBottomDraftBar={hasDraftBar}
+                        isReadOnly={state.history.isComparing}
+                    />
+                }
+            />
+
+            <ComparingOriginalBanner
+                visible={state.history.isComparing}
+                onExitCompare={() => state.history.setIsComparing(false)}
+            />
+
+            <DraftActionBar
+                visible={hasDraftBar}
+                canUndo={state.history.canUndo}
+                canRedo={state.history.canRedo}
+                isComparing={state.history.isComparing}
+                isSaving={state.history.isSaving}
+                pastCount={state.history.pastCount}
+                onUndo={state.history.undo}
+                onRedo={state.history.redo}
+                onToggleCompare={state.history.toggleCompare}
+                onRequestReset={state.requestReset}
+                onSave={state.commitDraft}
+            />
 
             <DetailAuxModals
                 signalModalConfig={state.signalModalConfig}
                 renameModal={state.renameModal}
                 setRenameModal={state.setRenameModal}
+                draftState={state}
             />
         </div>
     );

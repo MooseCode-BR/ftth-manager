@@ -4,7 +4,7 @@
  * Estilizado integralmente com o Design System centralizado (Light + Dark).
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
     Trash2, Activity, ArrowRightLeft, Edit3, X, FileDown,
     ChevronDown, ChevronRight, Layers, Camera, FileText,
@@ -19,6 +19,23 @@ import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 import AuditInfo from '../../components/AuditInfo';
 import SignalModal from '../../components/modals/SignalModal';
 import { ModalPortal, RightSubDrawer, hasOpenModals } from '../../components/ModalPortal';
+import useDraftHistory, { DEFAULT_MAX_HISTORY } from '../../hooks/useDraftHistory';
+import {
+    DraftActionBar,
+    ComparingOriginalBanner,
+    UnsavedChangesModal,
+    HistoryLimitModal,
+} from '../../components/DraftActionBar';
+
+const createEmptyDetailDraft = () => ({
+    addedItems: {},
+    itemOverrides: {},
+    deletedItems: {},
+    addedConnections: {},
+    deletedConnections: {},
+    labelOverrides: {},
+    signalOverrides: {},
+});
 
 // ============================================================================
 // HOOK COMPARTILHADO DE ESTADO E AÇÕES DOS PAINÉIS DE DETALHE
@@ -38,8 +55,10 @@ export const useDetailPanelState = ({
     updateLabelDB,
     updateSignalDB,
     saveItem,
+    deleteItemDB,
     pendingConn,
     setPendingConn,
+    closeGuardRef,
 }) => {
     const [collapsedGroups, setCollapsedGroups] = useState(new Set());
     const [expandedSections, setExpandedSections] = useState(new Set());
@@ -51,7 +70,385 @@ export const useDetailPanelState = ({
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
-    // Inicializa todos os grupos como colapsados ao trocar o item aberto
+    // Modais de controle do rascunho transacional
+    const [unsavedModalOpen, setUnsavedModalOpen] = useState(false);
+    const [limitModalOpen, setLimitModalOpen] = useState(false);
+    const pendingExitActionRef = useRef(null);
+
+    // Motor genérico de histórico (até 200 alterações + aviso com opção de salvar)
+    const history = useDraftHistory({
+        initialBaseline: createEmptyDetailDraft(),
+        maxHistory: DEFAULT_MAX_HISTORY,
+        onLimitReached: () => setLimitModalOpen(true),
+    });
+
+    // --- Dados efetivos (sobreposição do rascunho ou baseline em modo Comparar) ---
+    const activeDraft = history.activeSnapshot || createEmptyDetailDraft();
+
+    const effectiveItems = useMemo(() => {
+        const overrides = activeDraft.itemOverrides || {};
+        const added = activeDraft.addedItems || {};
+        const deleted = activeDraft.deletedItems || {};
+        const hasOverrides = Object.keys(overrides).length > 0;
+        const hasDeleted = Object.keys(deleted).length > 0;
+        const addedList = Object.values(added);
+
+        if (!hasOverrides && !hasDeleted && addedList.length === 0) return items;
+
+        const base = items
+            .filter((it) => !deleted[it.id])
+            .map((it) => (overrides[it.id] ? { ...it, ...overrides[it.id] } : it));
+
+        const existingIds = new Set(base.map((it) => it.id));
+        addedList.forEach((newIt) => {
+            if (!deleted[newIt.id] && !existingIds.has(newIt.id)) {
+                base.push(overrides[newIt.id] ? { ...newIt, ...overrides[newIt.id] } : newIt);
+            }
+        });
+        return base;
+    }, [items, activeDraft.itemOverrides, activeDraft.addedItems, activeDraft.deletedItems]);
+
+    const effectiveConnections = useMemo(() => {
+        const deleted = activeDraft.deletedConnections || {};
+        const added = activeDraft.addedConnections || {};
+        const hasDeleted = Object.keys(deleted).length > 0;
+        const addedList = Object.values(added);
+        if (!hasDeleted && addedList.length === 0) return connections;
+
+        const base = hasDeleted ? connections.filter((c) => !deleted[c.id]) : [...connections];
+        const existingIds = new Set(base.map((c) => c.id));
+        addedList.forEach((c) => {
+            if (!existingIds.has(c.id)) base.push(c);
+        });
+        return base;
+    }, [connections, activeDraft.deletedConnections, activeDraft.addedConnections]);
+
+    const effectivePortLabels = useMemo(() => {
+        const overrides = activeDraft.labelOverrides;
+        if (!overrides || Object.keys(overrides).length === 0) return portLabels;
+        return { ...portLabels, ...overrides };
+    }, [portLabels, activeDraft.labelOverrides]);
+
+    const effectiveSignalNames = useMemo(() => {
+        const overrides = activeDraft.signalOverrides;
+        if (!overrides || Object.keys(overrides).length === 0) return signalNames;
+        const next = { ...signalNames };
+        Object.entries(overrides).forEach(([k, entry]) => {
+            next[k] = entry.config;
+        });
+        return next;
+    }, [signalNames, activeDraft.signalOverrides]);
+
+    // --- Wrappers transacionais (gravam no rascunho local em vez de ir direto ao Firebase) ---
+    const draftSaveConnection = useCallback(
+        (conn) => {
+            if (history.isComparing) return;
+            history.pushChange((prev) => {
+                const nextDeleted = { ...prev.deletedConnections };
+                delete nextDeleted[conn.id];
+                return {
+                    ...prev,
+                    addedConnections: { ...prev.addedConnections, [conn.id]: conn },
+                    deletedConnections: nextDeleted,
+                };
+            });
+        },
+        [history.isComparing, history.pushChange]
+    );
+
+    const draftDeleteConnection = useCallback(
+        (connId) => {
+            if (history.isComparing) return;
+            history.pushChange((prev) => {
+                if (prev.addedConnections[connId]) {
+                    const nextAdded = { ...prev.addedConnections };
+                    delete nextAdded[connId];
+                    return { ...prev, addedConnections: nextAdded };
+                }
+                return {
+                    ...prev,
+                    deletedConnections: { ...prev.deletedConnections, [connId]: true },
+                };
+            });
+        },
+        [history.isComparing, history.pushChange]
+    );
+
+    const draftAddItem = useCallback(
+        (newItem) => {
+            if (history.isComparing || !newItem?.id) return;
+            history.pushChange((prev) => {
+                const nextDeleted = { ...prev.deletedItems };
+                delete nextDeleted[newItem.id];
+                return {
+                    ...prev,
+                    addedItems: { ...prev.addedItems, [newItem.id]: newItem },
+                    deletedItems: nextDeleted,
+                };
+            });
+        },
+        [history.isComparing, history.pushChange]
+    );
+
+    const draftSaveItem = useCallback(
+        (updatedItem) => {
+            if (history.isComparing || !updatedItem?.id) return;
+            history.pushChange((prev) => {
+                if (prev.addedItems[updatedItem.id]) {
+                    return {
+                        ...prev,
+                        addedItems: { ...prev.addedItems, [updatedItem.id]: updatedItem },
+                    };
+                }
+                return {
+                    ...prev,
+                    itemOverrides: { ...prev.itemOverrides, [updatedItem.id]: updatedItem },
+                };
+            });
+        },
+        [history.isComparing, history.pushChange]
+    );
+
+    const draftDeleteInternalItem = useCallback(
+        (targetId) => {
+            if (history.isComparing || !targetId) return;
+            onConfirmRequest(
+                'Excluir Item',
+                'Deseja realmente excluir este item e suas conexões?',
+                () => {
+                    history.pushChange((prev) => {
+                        const nextAddedItems = { ...prev.addedItems };
+                        const nextOverrides = { ...prev.itemOverrides };
+                        const nextDeletedItems = { ...prev.deletedItems };
+
+                        if (nextAddedItems[targetId]) {
+                            delete nextAddedItems[targetId];
+                        } else {
+                            nextDeletedItems[targetId] = true;
+                        }
+                        delete nextOverrides[targetId];
+
+                        // Remove conexões ligadas a este item no rascunho
+                        const nextAddedConns = { ...prev.addedConnections };
+                        const nextDeletedConns = { ...prev.deletedConnections };
+                        Object.values(nextAddedConns).forEach((c) => {
+                            if (c.fromId === targetId || c.toId === targetId) {
+                                delete nextAddedConns[c.id];
+                            }
+                        });
+                        connections.forEach((c) => {
+                            if (c.fromId === targetId || c.toId === targetId) {
+                                nextDeletedConns[c.id] = true;
+                            }
+                        });
+
+                        return {
+                            ...prev,
+                            addedItems: nextAddedItems,
+                            itemOverrides: nextOverrides,
+                            deletedItems: nextDeletedItems,
+                            addedConnections: nextAddedConns,
+                            deletedConnections: nextDeletedConns,
+                        };
+                    });
+                }
+            );
+        },
+        [history.isComparing, history.pushChange, onConfirmRequest, connections]
+    );
+
+    const draftUpdateLabel = useCallback(
+        (labelMap) => {
+            if (history.isComparing || !labelMap) return;
+            history.pushChange((prev) => ({
+                ...prev,
+                labelOverrides: { ...prev.labelOverrides, ...labelMap },
+            }));
+        },
+        [history.isComparing, history.pushChange]
+    );
+
+    const draftUpdateSignal = useCallback(
+        (signalMap, targetId) => {
+            if (history.isComparing || !signalMap) return;
+            history.pushChange((prev) => {
+                const nextSignals = { ...prev.signalOverrides };
+                Object.entries(signalMap).forEach(([k, config]) => {
+                    nextSignals[k] = { config, targetId };
+                });
+                return { ...prev, signalOverrides: nextSignals };
+            });
+        },
+        [history.isComparing, history.pushChange]
+    );
+
+    // --- Commit em lote das alterações pendentes no Firebase ---
+    const commitDraft = useCallback(async () => {
+        const draft = history.stateRef.current.present;
+        if (!draft || !history.isDirty) return true;
+
+        history.setIsSaving(true);
+        try {
+            const tasks = [];
+
+            // 1. Novos itens criados no rascunho (ex.: Splitters, OLTs, DIOs)
+            Object.values(draft.addedItems || {}).forEach((newIt) => {
+                if (!draft.deletedItems?.[newIt.id] && saveItem) {
+                    tasks.push(Promise.resolve(saveItem(newIt)));
+                }
+            });
+
+            // 2. Itens existentes editados (posição, rotação, ordem, slots/cards, duplex)
+            Object.values(draft.itemOverrides || {}).forEach((updatedIt) => {
+                if (!draft.deletedItems?.[updatedIt.id] && saveItem) {
+                    tasks.push(Promise.resolve(saveItem(updatedIt)));
+                }
+            });
+
+            // 3. Conexões removidas
+            Object.keys(draft.deletedConnections || {}).forEach((connId) => {
+                if (deleteConnectionDB) tasks.push(Promise.resolve(deleteConnectionDB(connId)));
+            });
+
+            // 4. Itens internos removidos
+            Object.keys(draft.deletedItems || {}).forEach((itemId) => {
+                if (deleteItemDB) tasks.push(Promise.resolve(deleteItemDB(itemId)));
+            });
+
+            // 5. Conexões adicionadas
+            Object.values(draft.addedConnections || {}).forEach((conn) => {
+                if (saveConnection) tasks.push(Promise.resolve(saveConnection(conn)));
+            });
+
+            const labelEntries = draft.labelOverrides || {};
+            if (Object.keys(labelEntries).length > 0 && updateLabelDB) {
+                tasks.push(Promise.resolve(updateLabelDB(labelEntries)));
+            }
+
+            Object.entries(draft.signalOverrides || {}).forEach(([uniqueKey, entry]) => {
+                if (updateSignalDB) {
+                    tasks.push(Promise.resolve(updateSignalDB({ [uniqueKey]: entry.config }, entry.targetId)));
+                }
+            });
+
+            await Promise.all(tasks);
+            history.resetSession(createEmptyDetailDraft());
+            setLimitModalOpen(false);
+            return true;
+        } catch (error) {
+            console.error('Erro ao salvar alterações do painel:', error);
+            if (onAlertRequest) {
+                onAlertRequest('Erro ao salvar', 'Não foi possível salvar todas as alterações. Tente novamente.');
+            }
+            return false;
+        } finally {
+            history.setIsSaving(false);
+        }
+    }, [
+        history,
+        saveItem,
+        deleteItemDB,
+        deleteConnectionDB,
+        saveConnection,
+        updateLabelDB,
+        updateSignalDB,
+        onAlertRequest,
+    ]);
+
+    const requestReset = useCallback(() => {
+        if (!history.hasHistory || history.isSaving) return;
+        onConfirmRequest(
+            'Redefinir Alterações',
+            'Tem certeza que deseja redefinir? Todas as alterações feitas desde o último salvamento serão descartadas.',
+            () => {
+                history.resetToBaseline();
+                setPendingConn && setPendingConn(null);
+            }
+        );
+    }, [history, onConfirmRequest, setPendingConn]);
+
+    // Guarda de saída: intercepta X, Esc, Voltar nativo e troca de item no mapa
+    const requestClose = useCallback(
+        (proceedFn) => {
+            if (!history.isDirty) {
+                proceedFn && proceedFn();
+                return;
+            }
+            pendingExitActionRef.current = proceedFn;
+            setUnsavedModalOpen(true);
+        },
+        [history.isDirty]
+    );
+
+    const handleSaveAndExit = useCallback(async () => {
+        const ok = await commitDraft();
+        if (ok) {
+            setUnsavedModalOpen(false);
+            const fn = pendingExitActionRef.current;
+            pendingExitActionRef.current = null;
+            fn && fn();
+        }
+    }, [commitDraft]);
+
+    const handleDiscardAndExit = useCallback(() => {
+        history.resetToBaseline();
+        setUnsavedModalOpen(false);
+        setPendingConn && setPendingConn(null);
+        const fn = pendingExitActionRef.current;
+        pendingExitActionRef.current = null;
+        fn && fn();
+    }, [history, setPendingConn]);
+
+    const handleCancelExit = useCallback(() => {
+        setUnsavedModalOpen(false);
+        pendingExitActionRef.current = null;
+    }, []);
+
+    // Registra a guarda no ref compartilhado com o App (para botão Voltar nativo e clique em outro nó no mapa)
+    useEffect(() => {
+        if (!closeGuardRef) return undefined;
+        closeGuardRef.current = requestClose;
+        return () => {
+            if (closeGuardRef.current === requestClose) {
+                closeGuardRef.current = null;
+            }
+        };
+    }, [closeGuardRef, requestClose]);
+
+    // Atalhos de teclado no desktop (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, Ctrl+S)
+    useEffect(() => {
+        const handleKeyDown = (e) => {
+            if (hasOpenModals()) return;
+            const tag = e.target?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+
+            const isMod = e.ctrlKey || e.metaKey;
+            if (!isMod) return;
+            const key = e.key.toLowerCase();
+
+            if (key === 'z' && !e.shiftKey) {
+                if (history.canUndo) {
+                    e.preventDefault();
+                    history.undo();
+                }
+            } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+                if (history.canRedo) {
+                    e.preventDefault();
+                    history.redo();
+                }
+            } else if (key === 's') {
+                if (history.isDirty && !history.isSaving) {
+                    e.preventDefault();
+                    commitDraft();
+                }
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [history.canUndo, history.canRedo, history.isDirty, history.isSaving, history.undo, history.redo, commitDraft]);
+
+    // Inicializa todos os grupos como colapsados e limpa rascunho ao trocar o item aberto
     useEffect(() => {
         if (!item) return;
 
@@ -77,6 +474,10 @@ export const useDetailPanelState = ({
         setExpandedSections(new Set()); // Todas as seções (Ativos, DIO, Splitters, Cabos) iniciam recolhidas
         setViewMode('REPORT');
         setIsFullscreen(false);
+        history.resetSession(createEmptyDetailDraft());
+        setUnsavedModalOpen(false);
+        setLimitModalOpen(false);
+        pendingExitActionRef.current = null;
     }, [item?.id]);
 
     const toggleCollapse = (id) => {
@@ -139,32 +540,34 @@ export const useDetailPanelState = ({
     };
 
     const disconnect = (connId) => {
+        if (history.isComparing) return;
         onConfirmRequest(
             'Remover Conexão',
             'Deseja realmente remover esta conexão?',
-            () => deleteConnectionDB(connId)
+            () => draftDeleteConnection(connId)
         );
     };
 
     const handleConnect = (tId, p, s) => {
+        if (history.isComparing) return;
         if (pendingConn) {
             if (pendingConn.id === tId && pendingConn.port === p && pendingConn.side === s) {
                 setPendingConn(null);
                 return;
             }
             if (
-                findConnection(connections, pendingConn.id, pendingConn.port, pendingConn.side) ||
-                findConnection(connections, tId, p, s)
+                findConnection(effectiveConnections, pendingConn.id, pendingConn.port, pendingConn.side) ||
+                findConnection(effectiveConnections, tId, p, s)
             ) {
                 onAlertRequest('Ocupada', 'Porta já conectada.');
                 return;
             }
-            const sItem = items.find((i) => i.id === pendingConn.id);
-            const tItem = items.find((i) => i.id === tId);
+            const sItem = effectiveItems.find((i) => i.id === pendingConn.id);
+            const tItem = effectiveItems.find((i) => i.id === tId);
             const type =
                 sItem?.parentId === item?.id && tItem?.parentId === item?.id ? 'PATCH' : 'FUSION';
 
-            saveConnection({
+            draftSaveConnection({
                 id: Date.now().toString(),
                 type,
                 fromId: pendingConn.id,
@@ -176,35 +579,45 @@ export const useDetailPanelState = ({
             });
             setPendingConn(null);
         } else {
-            if (findConnection(connections, tId, p, s)) {
+            if (findConnection(effectiveConnections, tId, p, s)) {
                 onAlertRequest('Ocupada', 'Porta já conectada.');
                 return;
             }
-            const target = items.find((i) => i.id === tId);
+            const target = effectiveItems.find((i) => i.id === tId);
             setPendingConn({ id: tId, port: p, side: s, name: target?.name || '' });
         }
     };
 
     const updatePortLabel = (key, current) => {
-        openRenameModal('Renomear Porta', current, (val) => updateLabelDB({ [key]: val }));
+        if (history.isComparing) return;
+        openRenameModal('Renomear Porta', current, (val) => draftUpdateLabel({ [key]: val }));
     };
 
     const handleSignalEdit = (targetId, portIndex, side) => {
+        if (history.isComparing) return;
         const uniqueKey = `${targetId}-${portIndex}`;
         let upstreamSignals = [];
-        const target = items.find((i) => i.id === targetId);
+        const target = effectiveItems.find((i) => i.id === targetId);
 
         if (target?.type === 'SPLITTER' && portIndex !== 0 && portIndex !== '0') {
-            upstreamSignals = getSignalInfo(items, connections, portLabels, signalNames, targetId, 0, 'A');
+            upstreamSignals = getSignalInfo(
+                effectiveItems,
+                effectiveConnections,
+                effectivePortLabels,
+                effectiveSignalNames,
+                targetId,
+                0,
+                'A'
+            );
         } else {
-            const conn = findConnection(connections, targetId, portIndex, side);
+            const conn = findConnection(effectiveConnections, targetId, portIndex, side);
             if (conn) {
                 const isT = conn.toId === targetId;
                 upstreamSignals = getSignalInfo(
-                    items,
-                    connections,
-                    portLabels,
-                    signalNames,
+                    effectiveItems,
+                    effectiveConnections,
+                    effectivePortLabels,
+                    effectiveSignalNames,
                     isT ? conn.fromId : conn.toId,
                     isT ? conn.fromPort : conn.toPort,
                     isT ? conn.fromSide : conn.toSide
@@ -212,12 +625,12 @@ export const useDetailPanelState = ({
             }
         }
 
-        const currentConfig = signalNames[uniqueKey];
+        const currentConfig = effectiveSignalNames[uniqueKey];
         setSignalModalConfig({
             portKey: uniqueKey,
             initialConfig: currentConfig,
             upstreamSignals,
-            onSave: (newConfig) => updateSignalDB({ [uniqueKey]: newConfig }, targetId),
+            onSave: (newConfig) => draftUpdateSignal({ [uniqueKey]: newConfig }, targetId),
             onClose: () => setSignalModalConfig(null),
         });
     };
@@ -225,20 +638,27 @@ export const useDetailPanelState = ({
     const renameDevice = (id, currentName) => onEditRequest(id, currentName);
 
     const onDragStart = (e, it) => {
+        if (history.isComparing) return;
         setDraggedItem(it);
         e.dataTransfer.effectAllowed = 'move';
     };
 
     const onDrop = (e, targetIndex, list) => {
         e.preventDefault();
-        if (!draggedItem) return;
+        if (history.isComparing || !draggedItem) return;
         const oldIndex = list.findIndex((i) => i.id === draggedItem.id);
         if (oldIndex === targetIndex) return;
         const newList = [...list];
         newList.splice(oldIndex, 1);
         newList.splice(targetIndex, 0, draggedItem);
-        newList.forEach((it, idx) => {
-            if (it.order !== idx) saveItem({ ...it, order: idx });
+        history.pushChange((prev) => {
+            const nextOverrides = { ...prev.itemOverrides };
+            newList.forEach((it, idx) => {
+                if (it.order !== idx) {
+                    nextOverrides[it.id] = { ...(nextOverrides[it.id] || it), order: idx };
+                }
+            });
+            return { ...prev, itemOverrides: nextOverrides };
         });
         setDraggedItem(null);
     };
@@ -268,6 +688,28 @@ export const useDetailPanelState = ({
         renameDevice,
         onDragStart,
         onDrop,
+        // Estado e controles do rascunho transacional
+        effectiveItems,
+        effectiveConnections,
+        effectivePortLabels,
+        effectiveSignalNames,
+        draftSaveConnection,
+        draftDeleteConnection,
+        draftAddItem,
+        draftSaveItem,
+        draftDeleteInternalItem,
+        draftUpdateLabel,
+        draftUpdateSignal,
+        history,
+        commitDraft,
+        requestReset,
+        requestClose,
+        unsavedModalOpen,
+        handleSaveAndExit,
+        handleDiscardAndExit,
+        handleCancelExit,
+        limitModalOpen,
+        setLimitModalOpen,
     };
 };
 
@@ -841,6 +1283,27 @@ export const DetailHeader = ({
 };
 
 // ============================================================================
+// ESTADO COMPARTILHADO DE PREVIEW DE REORDENAÇÃO (ANIMAÇÃO DE EMPURRÃO NA LISTA)
+// ============================================================================
+
+const listDragListeners = new Set();
+let listDragState = { activeId: null, fromIndex: -1, overIndex: -1, listKey: null };
+
+const setListDragState = (next) => {
+    listDragState = next;
+    listDragListeners.forEach((fn) => fn(listDragState));
+};
+
+const useListDragPreview = () => {
+    const [dragPreview, setDragPreview] = useState(listDragState);
+    useEffect(() => {
+        listDragListeners.add(setDragPreview);
+        return () => listDragListeners.delete(setDragPreview);
+    }, []);
+    return dragPreview;
+};
+
+// ============================================================================
 // GRUPO COLAPSÁVEL COM DRAG & DROP (EQUIPAMENTOS E CABOS)
 // ============================================================================
 
@@ -864,17 +1327,66 @@ export const CollapsibleGroup = ({
     auditData,
 }) => {
     const isCollapsed = collapsedGroups.has(itemId);
+    const dragPreview = useListDragPreview();
+
+    const listKey = Array.isArray(list) ? list.map((x) => x.id).join('|') : null;
+    const isSameList = Boolean(dragPreview.activeId && listKey && dragPreview.listKey === listKey);
+    const isBeingDragged = isSameList && dragPreview.activeId === itemId;
+
+    const fromIdx = dragPreview.fromIndex;
+    const overIdx = dragPreview.overIndex;
+
+    const isPushedDown =
+        isSameList && !isBeingDragged && overIdx !== -1 && overIdx < fromIdx && index >= overIdx && index < fromIdx;
+    const isPushedUp =
+        isSameList && !isBeingDragged && overIdx !== -1 && overIdx > fromIdx && index > fromIdx && index <= overIdx;
+    const showTopDropLine = isSameList && overIdx === index && overIdx < fromIdx;
+    const showBottomDropLine = isSameList && overIdx === index && overIdx > fromIdx;
 
     return (
+        <div className={cn('relative transition-transform duration-200 ease-out', className)}>
+            {showTopDropLine && (
+                <div className="pointer-events-none absolute -top-1.5 inset-x-2 h-1 rounded-full bg-[var(--ds-brand-primary)] shadow-[0_0_8px_rgba(252,175,23,0.75)] z-20 animate-in fade-in duration-150" />
+            )}
+
             <div
                 className={cn(
-                    'rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] overflow-hidden shadow-sm transition-colors duration-200',
-                    className
+                    'rounded-xl border bg-[var(--ds-surface-card)] overflow-hidden shadow-sm transition-all duration-200 ease-out',
+                    isBeingDragged
+                        ? 'opacity-45 scale-[0.98] border-dashed border-[var(--ds-brand-primary)] ring-1 ring-[var(--ds-brand-primary)]/40'
+                        : 'border-[var(--ds-border-default)]',
+                    isPushedDown && 'translate-y-2.5 border-[var(--ds-brand-primary)]/45',
+                    isPushedUp && '-translate-y-2.5 border-[var(--ds-brand-primary)]/45'
                 )}
                 draggable={Boolean(onDragStart)}
-                onDragStart={(e) => onDragStart && onDragStart(e)}
-                onDragOver={(e) => onDrop && e.preventDefault()}
-                onDrop={(e) => onDrop && onDrop(e, index, list)}
+                onDragStart={(e) => {
+                    if (!onDragStart) return;
+                    setListDragState({
+                        activeId: itemId,
+                        fromIndex: index,
+                        overIndex: index,
+                        listKey,
+                    });
+                    onDragStart(e);
+                }}
+                onDragOver={(e) => {
+                    if (!onDrop) return;
+                    e.preventDefault();
+                    if (
+                        listDragState.activeId &&
+                        listDragState.listKey === listKey &&
+                        listDragState.overIndex !== index
+                    ) {
+                        setListDragState({ ...listDragState, overIndex: index });
+                    }
+                }}
+                onDrop={(e) => {
+                    setListDragState({ activeId: null, fromIndex: -1, overIndex: -1, listKey: null });
+                    onDrop && onDrop(e, index, list);
+                }}
+                onDragEnd={() => {
+                    setListDragState({ activeId: null, fromIndex: -1, overIndex: -1, listKey: null });
+                }}
             >
                 {/* Faixa superior discreta indicando a cor do cabo (mantém o cabeçalho padronizado) */}
                 {customColor && (
@@ -958,6 +1470,11 @@ export const CollapsibleGroup = ({
                 <div className="bg-[var(--ds-surface-card)] border-t border-[var(--ds-border-default)]">
                     {children}
                 </div>
+            )}
+            </div>
+
+            {showBottomDropLine && (
+                <div className="pointer-events-none absolute -bottom-1.5 inset-x-2 h-1 rounded-full bg-[var(--ds-brand-primary)] shadow-[0_0_8px_rgba(252,175,23,0.75)] z-20 animate-in fade-in duration-150" />
             )}
         </div>
     );
@@ -1371,7 +1888,7 @@ export const ConnectedCablesSection = ({
 // - Quando há múltiplas opções: abre menu flutuante para cima com os itens
 // ============================================================================
 
-export const FloatingAddMenu = ({ options = [], onSelect }) => {
+export const FloatingAddMenu = ({ options = [], onSelect, lifted = false }) => {
     const [isOpen, setIsOpen] = useState(false);
     const wrapperRef = useRef(null);
 
@@ -1407,7 +1924,14 @@ export const FloatingAddMenu = ({ options = [], onSelect }) => {
     };
 
     return (
-        <div ref={wrapperRef} className={DS.fabMenu.wrapper}>
+        <div
+            ref={wrapperRef}
+            className={cn(
+                DS.fabMenu.wrapper,
+                'transition-all duration-200',
+                lifted && '!bottom-20 sm:!bottom-20'
+            )}
+        >
             {!isSingleOption && isOpen && (
                 <div className={DS.fabMenu.panel} role="menu">
                     {options.map((opt) => {
@@ -1473,10 +1997,51 @@ export const FloatingAddMenu = ({ options = [], onSelect }) => {
 };
 
 // ============================================================================
+// VIEWPORT DESLIZANTE ENTRE ABAS (LISTA <-> CONEXÕES)
+// ============================================================================
+
+export const SlidingTabViewport = ({ viewMode, listContent, connectionsContent }) => {
+    const isConnections = viewMode !== 'REPORT';
+    const [mountConnections, setMountConnections] = useState(isConnections);
+
+    useEffect(() => {
+        if (isConnections) {
+            setMountConnections(true);
+            return undefined;
+        }
+        const timer = setTimeout(() => setMountConnections(false), 320);
+        return () => clearTimeout(timer);
+    }, [isConnections]);
+
+    return (
+        <div className="relative flex-1 min-h-0 overflow-hidden">
+            <div
+                className="flex h-full w-[200%] transition-transform duration-300 ease-out will-change-transform"
+                style={{
+                    transform: isConnections ? 'translate3d(-50%, 0, 0)' : 'translate3d(0%, 0, 0)',
+                }}
+            >
+                <div className="w-1/2 h-full min-h-0 flex flex-col overflow-hidden">
+                    {listContent}
+                </div>
+                <div className="w-1/2 h-full min-h-0 flex flex-col overflow-hidden">
+                    {mountConnections ? connectionsContent : null}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// ============================================================================
 // RENDERIZADOR DOS MODAIS AUXILIARES (SINAL + RENOMEAÇÃO)
 // ============================================================================
 
-export const DetailAuxModals = ({ signalModalConfig, renameModal, setRenameModal }) => (
+export const DetailAuxModals = ({
+    signalModalConfig,
+    renameModal,
+    setRenameModal,
+    draftState,
+}) => (
     <>
         {signalModalConfig && (
             <ModalPortal isOpen={Boolean(signalModalConfig)} onClose={signalModalConfig.onClose}>
@@ -1490,5 +2055,25 @@ export const DetailAuxModals = ({ signalModalConfig, renameModal, setRenameModal
             </ModalPortal>
         )}
         <RenameModal modal={renameModal} onClose={() => setRenameModal(null)} />
+        {draftState && (
+            <>
+                <UnsavedChangesModal
+                    isOpen={draftState.unsavedModalOpen}
+                    isSaving={draftState.history.isSaving}
+                    onSaveAndExit={draftState.handleSaveAndExit}
+                    onDiscardAndExit={draftState.handleDiscardAndExit}
+                    onCancel={draftState.handleCancelExit}
+                />
+                <HistoryLimitModal
+                    isOpen={draftState.limitModalOpen}
+                    maxHistory={draftState.history.maxHistory}
+                    isSaving={draftState.history.isSaving}
+                    onSaveNow={draftState.commitDraft}
+                    onContinue={() => draftState.setLimitModalOpen(false)}
+                />
+            </>
+        )}
     </>
 );
+
+export { DraftActionBar, ComparingOriginalBanner };

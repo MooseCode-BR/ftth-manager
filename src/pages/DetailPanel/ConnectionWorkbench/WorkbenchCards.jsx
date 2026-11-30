@@ -5,7 +5,7 @@
  */
 
 import React, { memo } from 'react';
-import { ChevronDown, ChevronRight, GripHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, GripHorizontal, RotateCw } from 'lucide-react';
 import { ITEM_TYPES } from '../../../config/constants';
 import { cn } from '../../../theme/designSystem';
 
@@ -38,6 +38,8 @@ export const PortCircle = memo(({
     isSpotlight,
     signalText,
     showTags,
+    labelSide = 'right',
+    cardRotation = 0,
     onPortSelect,
 }) => {
     const key = getPortKey(portInfo.item.id, portInfo.portIndex, portInfo.side);
@@ -65,6 +67,9 @@ export const PortCircle = memo(({
 
     const isDIOFront = (portInfo.item.type === 'DIO' || portInfo.item.name?.includes('DIO')) && portInfo.side === 'FRONT';
     const shouldShowLabel = showTags && !isDIOFront && Boolean(signalText);
+    const normRot = ((cardRotation % 360) + 360) % 360;
+    // Etiquetas: horizontal sempre de cabeça pra cima (0°); vertical sempre 90° anti-horário (-90°)
+    const flipSignalPill = normRot === 90 || normRot === 180;
 
     return (
         <div className="relative flex items-center justify-center">
@@ -89,11 +94,19 @@ export const PortCircle = memo(({
                 }}
                 title={`${portInfo.label}${isConnected ? ' (Conectado)' : ''}`}
             >
-                {getPortDisplay(portInfo)}
+                <span
+                    className="inline-block leading-none"
+                    style={normRot ? { transform: `rotate(${-normRot}deg)` } : undefined}
+                >
+                    {getPortDisplay(portInfo)}
+                </span>
             </button>
 
             {shouldShowLabel && (
-                <div className="wb-signal-pill">
+                <div
+                    className={cn('wb-signal-pill', labelSide === 'left' && 'wb-signal-pill-left')}
+                    style={flipSignalPill ? { transform: 'translateY(-50%) rotate(180deg)' } : undefined}
+                >
                     {signalText}
                 </div>
             )}
@@ -110,6 +123,7 @@ export const DeviceCard = memo(({
     device,
     ports,
     position,
+    rotation = 0,
     isCollapsed,
     collapsedCards,
     isDragging,
@@ -119,13 +133,18 @@ export const DeviceCard = memo(({
     signalByPortKey,
     showTags,
     onToggleCard,
+    onRotateCard,
     onStartNodeDrag,
     onPortSelect,
 }) => {
     const isDIO = device.type === 'DIO';
     const isOLT = device.type === 'OLT';
     const isPOE = device.type === 'POE';
-    const isWide = isDIO || isOLT || isPOE;
+    const isSplitter = device.type === 'SPLITTER';
+    const isWide = isDIO || isOLT || isPOE || isSplitter;
+    const normRot = ((rotation % 360) + 360) % 360;
+    const isSideways = normRot === 90 || normRot === 270;
+    const uprightStyle = normRot ? { transform: `rotate(${-normRot}deg)` } : undefined;
 
     const accentColor = ITEM_TYPES[device.type]?.defaultColor || '#fcaf17';
 
@@ -136,7 +155,7 @@ export const DeviceCard = memo(({
         portLookup.set(`${p.side}:${p.portIndex}`, p);
     }
 
-    const renderPort = (portInfo, reactKey) => {
+    const renderPort = (portInfo, reactKey, labelSide = 'right') => {
         if (!portInfo) return null;
         const key = getPortKey(portInfo.item.id, portInfo.portIndex, portInfo.side);
         return (
@@ -148,6 +167,8 @@ export const DeviceCard = memo(({
                 isSpotlight={Boolean(spotlightKeys && spotlightKeys.has(key))}
                 signalText={signalByPortKey.get(key) || ''}
                 showTags={showTags}
+                labelSide={labelSide}
+                cardRotation={normRot}
                 onPortSelect={onPortSelect}
             />
         );
@@ -157,17 +178,24 @@ export const DeviceCard = memo(({
         <div
             data-node-id={device.id}
             className={cn(
-                'absolute left-0 top-0 rounded-xl bg-slate-200 dark:bg-neutral-800 border shadow-lg overflow-visible select-none',
+                'absolute left-0 top-0 overflow-visible select-none',
                 isWide ? 'w-36' : 'w-24',
-                isDragging
-                    ? 'border-[var(--ds-brand-primary)] ring-2 ring-[var(--ds-brand-primary)]/50 shadow-2xl z-30'
-                    : 'border-slate-400/75 dark:border-neutral-600 hover:border-slate-500 dark:hover:border-neutral-500 z-10'
+                isDragging ? 'z-30' : 'z-10'
             )}
             style={{
                 transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
                 willChange: isDragging ? 'transform' : undefined,
             }}
         >
+            <div
+                className={cn(
+                    'w-full rounded-xl bg-slate-200 dark:bg-neutral-800 border shadow-lg overflow-visible',
+                    isDragging
+                        ? 'border-[var(--ds-brand-primary)] ring-2 ring-[var(--ds-brand-primary)]/50 shadow-2xl'
+                        : 'border-slate-400/75 dark:border-neutral-600 hover:border-slate-500 dark:hover:border-neutral-500'
+                )}
+                style={normRot ? { transform: `rotate(${normRot}deg)`, transformOrigin: 'center center' } : undefined}
+            >
             {/* Faixa superior discreta na cor do tipo */}
             <div
                 className="h-1.5 w-full rounded-t-[11px]"
@@ -176,31 +204,59 @@ export const DeviceCard = memo(({
 
             {/* Cabeçalho arrastável (ergonômico para mouse e toque) */}
             <div
-                className="px-2 py-2 bg-slate-300/75 dark:bg-neutral-700/80 border-b border-slate-400/50 dark:border-neutral-600 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 touch-none"
+                className="px-2 py-2 bg-slate-300/75 dark:bg-neutral-700/80 border-b border-slate-400/50 dark:border-neutral-600 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 touch-none overflow-visible"
                 style={{ borderBottomLeftRadius: isCollapsed ? 11 : 0, borderBottomRightRadius: isCollapsed ? 11 : 0 }}
                 onPointerDown={(e) => onStartNodeDrag(e, device.id, false, true)}
             >
                 <div className="w-full flex items-center justify-between gap-1">
-                    <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleCard(device.id);
-                        }}
-                        className="w-5 h-5 rounded-md bg-white/75 hover:bg-white dark:bg-neutral-800 dark:hover:bg-neutral-600 text-[var(--ds-text-primary)] flex items-center justify-center shrink-0 transition-colors"
-                        title={isCollapsed ? 'Expandir' : 'Recolher'}
-                    >
-                        {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                    </button>
-                    <GripHorizontal size={13} className="text-slate-600 dark:text-neutral-300 opacity-75 shrink-0" />
-                    <span className="text-[8px] font-brand uppercase tracking-wider text-slate-700 dark:text-neutral-300 shrink-0">
-                        {device.type}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                        <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleCard(device.id);
+                            }}
+                            className="w-5 h-5 rounded-md bg-white/75 hover:bg-white dark:bg-neutral-800 dark:hover:bg-neutral-600 text-[var(--ds-text-primary)] flex items-center justify-center shrink-0 transition-colors"
+                            title={isCollapsed ? 'Expandir' : 'Recolher'}
+                        >
+                            {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                        </button>
+                        <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onRotateCard && onRotateCard(device.id, false, true);
+                            }}
+                            className="w-5 h-5 rounded-md bg-white/75 hover:bg-white dark:bg-neutral-800 dark:hover:bg-neutral-600 text-[var(--ds-text-primary)] flex items-center justify-center shrink-0 transition-colors"
+                            title="Girar 90°"
+                            aria-label="Girar card 90 graus"
+                        >
+                            <RotateCw size={11} />
+                        </button>
+                    </div>
+                    <GripHorizontal size={12} className="text-slate-600 dark:text-neutral-300 opacity-70 shrink-0" />
                 </div>
-                <span className="text-[10px] font-extrabold text-center break-words leading-tight text-[var(--ds-text-primary)] w-full">
-                    {device.name}
-                </span>
+
+                <div
+                    className={cn(
+                        'w-full flex items-center justify-center overflow-visible',
+                        isSideways && 'min-h-[48px]'
+                    )}
+                >
+                    <div
+                        className="flex flex-col items-center justify-center text-center"
+                        style={uprightStyle}
+                    >
+                        <span className="text-[10px] font-extrabold break-words leading-tight text-[var(--ds-text-primary)] max-w-[96px]">
+                            {device.name}
+                        </span>
+                        <span className="text-[7px] font-brand uppercase tracking-wider text-slate-700 dark:text-neutral-300 leading-none mt-0.5">
+                            {device.type}
+                        </span>
+                    </div>
+                </div>
             </div>
 
             {/* Corpo de portas */}
@@ -224,10 +280,11 @@ export const DeviceCard = memo(({
                                         }}
                                         className={cn(
                                             'w-full px-2 py-1 bg-slate-300/70 hover:bg-slate-300 dark:bg-neutral-700/80 dark:hover:bg-neutral-700 text-[9px] font-bold text-[var(--ds-text-primary)] flex justify-between items-center transition-colors',
-                                            isCardCollapsed ? 'rounded-[7px]' : 'rounded-t-[7px]'
+                                            isCardCollapsed ? 'rounded-[7px]' : 'rounded-t-[7px]',
+                                            isSideways && 'min-h-[30px]'
                                         )}
                                     >
-                                        <span className="truncate">{card.name}</span>
+                                        <span className="truncate inline-block" style={uprightStyle}>{card.name}</span>
                                         {isCardCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
                                     </button>
                                     {!isCardCollapsed && (
@@ -262,10 +319,11 @@ export const DeviceCard = memo(({
                                         }}
                                         className={cn(
                                             'w-full px-2 py-1 bg-slate-300/70 hover:bg-slate-300 dark:bg-neutral-700/80 dark:hover:bg-neutral-700 text-[9px] font-bold text-[var(--ds-text-primary)] flex justify-between items-center transition-colors',
-                                            collapsedCards.has(`olt-${device.id}-uplinks`) ? 'rounded-[7px]' : 'rounded-t-[7px]'
+                                            collapsedCards.has(`olt-${device.id}-uplinks`) ? 'rounded-[7px]' : 'rounded-t-[7px]',
+                                            isSideways && 'min-h-[30px]'
                                         )}
                                     >
-                                        <span>Uplinks</span>
+                                        <span className="inline-block" style={uprightStyle}>Uplinks</span>
                                         {collapsedCards.has(`olt-${device.id}-uplinks`) ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
                                     </button>
                                     {!collapsedCards.has(`olt-${device.id}-uplinks`) && (
@@ -280,7 +338,7 @@ export const DeviceCard = memo(({
                                                             key={i}
                                                             className="flex flex-col items-center gap-1 border border-slate-400/60 dark:border-neutral-600 rounded-md p-1 bg-slate-200/70 dark:bg-neutral-800 w-full overflow-visible"
                                                         >
-                                                            <span className="text-[8px] font-bold text-[var(--ds-text-muted)]">U{i + 1}</span>
+                                                            <span className="text-[8px] font-bold text-[var(--ds-text-muted)] inline-block" style={uprightStyle}>U{i + 1}</span>
                                                             <div className="flex gap-1.5 justify-center overflow-visible">
                                                                 {renderPort(txPort, `tx-${i}`)}
                                                                 {renderPort(rxPort, `rx-${i}`)}
@@ -312,10 +370,11 @@ export const DeviceCard = memo(({
                                             }}
                                             className={cn(
                                                 'w-full px-2 py-1 bg-slate-300/70 hover:bg-slate-300 dark:bg-neutral-700/80 dark:hover:bg-neutral-700 text-[9px] font-bold text-[var(--ds-text-primary)] flex justify-between items-center transition-colors',
-                                                isIfaceCollapsed ? 'rounded-[7px]' : 'rounded-t-[7px]'
+                                                isIfaceCollapsed ? 'rounded-[7px]' : 'rounded-t-[7px]',
+                                                isSideways && 'min-h-[30px]'
                                             )}
                                         >
-                                            <span className="truncate">{iface.name}</span>
+                                            <span className="truncate inline-block" style={uprightStyle}>{iface.name}</span>
                                             {isIfaceCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
                                         </button>
                                         {!isIfaceCollapsed && (
@@ -330,7 +389,7 @@ export const DeviceCard = memo(({
                                                                 key={p}
                                                                 className="flex flex-col items-center gap-1 border border-slate-400/60 dark:border-neutral-600 rounded-md p-1 bg-slate-200/70 dark:bg-neutral-800 w-full overflow-visible"
                                                             >
-                                                                <span className="text-[8px] font-bold text-[var(--ds-text-muted)]">PON {p}</span>
+                                                                <span className="text-[8px] font-bold text-[var(--ds-text-muted)] inline-block" style={uprightStyle}>PON {p}</span>
                                                                 <div className="flex gap-1.5 justify-center overflow-visible">
                                                                     {renderPort(txPort, `tx-${p}`)}
                                                                     {renderPort(rxPort, `rx-${p}`)}
@@ -370,6 +429,62 @@ export const DeviceCard = memo(({
                                 </div>
                             );
                         })
+                    ) : isSplitter ? (
+                        (() => {
+                            const inPort = portLookup.get('A:0');
+                            const outputPorts = [];
+                            for (let i = 1; i < (device.ports || 0); i++) {
+                                const out = portLookup.get(`A:${i}`);
+                                if (out) outputPorts.push(out);
+                            }
+                            const count = outputPorts.length;
+                            const portSize = 24;
+                            const gap = 6;
+                            const totalHeight = count > 0 ? count * portSize + (count - 1) * gap : portSize;
+                            const midY = totalHeight / 2;
+
+                            return (
+                                <div className="flex items-center justify-between w-full px-1 overflow-visible">
+                                    {/* Coluna esquerda: Porta IN centralizada verticalmente */}
+                                    <div className="flex items-center justify-center shrink-0 overflow-visible">
+                                        {renderPort(inPort, 'splitter-in', 'left')}
+                                    </div>
+
+                                    {/* Tracejados conectando IN às saídas 1..N */}
+                                    {count > 0 && (
+                                        <svg
+                                            className="flex-1 mx-0.5 text-slate-500 dark:text-neutral-400 pointer-events-none overflow-visible"
+                                            style={{ height: totalHeight }}
+                                            viewBox={`0 0 40 ${totalHeight}`}
+                                            preserveAspectRatio="none"
+                                            aria-hidden="true"
+                                        >
+                                            {outputPorts.map((_, idx) => {
+                                                const outY = idx * (portSize + gap) + portSize / 2;
+                                                return (
+                                                    <path
+                                                        key={idx}
+                                                        d={`M 0 ${midY} C 18 ${midY}, 22 ${outY}, 40 ${outY}`}
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        strokeWidth="1.25"
+                                                        strokeDasharray="3 2.5"
+                                                        strokeLinecap="round"
+                                                        vectorEffect="non-scaling-stroke"
+                                                        opacity="0.75"
+                                                    />
+                                                );
+                                            })}
+                                        </svg>
+                                    )}
+
+                                    {/* Coluna direita: Portas de saída 1..N */}
+                                    <div className="flex flex-col items-center gap-1.5 shrink-0 overflow-visible">
+                                        {outputPorts.map((outPort, idx) => renderPort(outPort, `splitter-out-${idx}`, 'right'))}
+                                    </div>
+                                </div>
+                            );
+                        })()
                     ) : (
                         Array.from({ length: device.ports || 1 }).map((_, i) => {
                             if (device.portConfigs?.[i] === 'duplex') {
@@ -380,7 +495,7 @@ export const DeviceCard = memo(({
                                         key={i}
                                         className="flex flex-col items-center gap-1 border border-slate-400/60 dark:border-neutral-600 rounded-md p-1 bg-slate-100/90 dark:bg-neutral-900/70 w-full overflow-visible"
                                     >
-                                        <span className="text-[8px] font-bold text-[var(--ds-text-muted)]">P{i + 1}</span>
+                                        <span className="text-[8px] font-bold text-[var(--ds-text-muted)] inline-block" style={uprightStyle}>P{i + 1}</span>
                                         <div className="flex gap-1.5 justify-center w-full overflow-visible">
                                             {renderPort(txPort, `tx-${i}`)}
                                             {renderPort(rxPort, `rx-${i}`)}
@@ -393,6 +508,7 @@ export const DeviceCard = memo(({
                     )}
                 </div>
             )}
+            </div>
         </div>
     );
 });
@@ -407,6 +523,7 @@ export const CableCard = memo(({
     isSource,
     ports,
     position,
+    rotation = 0,
     isCollapsed,
     isDragging,
     dragSourceKey,
@@ -415,25 +532,36 @@ export const CableCard = memo(({
     signalByPortKey,
     showTags,
     onToggleCard,
+    onRotateCard,
     onStartNodeDrag,
     onPortSelect,
 }) => {
     const cableColor = cable.color || '#334155';
+    const normRot = ((rotation % 360) + 360) % 360;
+    const isSideways = normRot === 90 || normRot === 270;
+    const uprightStyle = normRot ? { transform: `rotate(${-normRot}deg)` } : undefined;
 
     return (
         <div
             data-node-id={cable.id}
             className={cn(
-                'absolute left-0 top-0 w-24 rounded-xl bg-slate-200 dark:bg-neutral-800 border shadow-lg overflow-visible select-none',
-                isDragging
-                    ? 'border-[var(--ds-brand-primary)] ring-2 ring-[var(--ds-brand-primary)]/50 shadow-2xl z-30'
-                    : 'border-slate-400/75 dark:border-neutral-600 hover:border-slate-500 dark:hover:border-neutral-500 z-10'
+                'absolute left-0 top-0 w-24 overflow-visible select-none',
+                isDragging ? 'z-30' : 'z-10'
             )}
             style={{
                 transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
                 willChange: isDragging ? 'transform' : undefined,
             }}
         >
+            <div
+                className={cn(
+                    'w-full rounded-xl bg-slate-200 dark:bg-neutral-800 border shadow-lg overflow-visible',
+                    isDragging
+                        ? 'border-[var(--ds-brand-primary)] ring-2 ring-[var(--ds-brand-primary)]/50 shadow-2xl'
+                        : 'border-slate-400/75 dark:border-neutral-600 hover:border-slate-500 dark:hover:border-neutral-500'
+                )}
+                style={normRot ? { transform: `rotate(${normRot}deg)`, transformOrigin: 'center center' } : undefined}
+            >
             {/* Faixa superior indicando a cor do cabo (padrão unificado com a aba Lista) */}
             <div
                 className="h-1.5 w-full rounded-t-[11px]"
@@ -442,31 +570,59 @@ export const CableCard = memo(({
 
             {/* Cabeçalho neutro arrastável */}
             <div
-                className="px-2 py-2 bg-slate-300/75 dark:bg-neutral-700/80 border-b border-slate-400/50 dark:border-neutral-600 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 touch-none"
+                className="px-2 py-2 bg-slate-300/75 dark:bg-neutral-700/80 border-b border-slate-400/50 dark:border-neutral-600 cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 touch-none overflow-visible"
                 style={{ borderBottomLeftRadius: isCollapsed ? 11 : 0, borderBottomRightRadius: isCollapsed ? 11 : 0 }}
                 onPointerDown={(e) => onStartNodeDrag(e, cable.id, true, isSource)}
             >
                 <div className="w-full flex items-center justify-between gap-1">
-                    <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleCard(cable.id);
-                        }}
-                        className="w-5 h-5 rounded-md bg-white/75 hover:bg-white dark:bg-neutral-800 dark:hover:bg-neutral-600 text-[var(--ds-text-primary)] flex items-center justify-center shrink-0 transition-colors"
-                        title={isCollapsed ? 'Expandir' : 'Recolher'}
-                    >
-                        {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                    </button>
-                    <GripHorizontal size={13} className="text-slate-600 dark:text-neutral-300 opacity-75 shrink-0" />
-                    <span className="text-[8px] font-mono font-bold px-1 py-0.5 rounded bg-white/75 dark:bg-neutral-800 text-[var(--ds-text-primary)] border border-slate-400/50 dark:border-neutral-600 shrink-0">
-                        {isSource ? 'A' : 'B'}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                        <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleCard(cable.id);
+                            }}
+                            className="w-5 h-5 rounded-md bg-white/75 hover:bg-white dark:bg-neutral-800 dark:hover:bg-neutral-600 text-[var(--ds-text-primary)] flex items-center justify-center shrink-0 transition-colors"
+                            title={isCollapsed ? 'Expandir' : 'Recolher'}
+                        >
+                            {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                        </button>
+                        <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onRotateCard && onRotateCard(cable.id, true, isSource);
+                            }}
+                            className="w-5 h-5 rounded-md bg-white/75 hover:bg-white dark:bg-neutral-800 dark:hover:bg-neutral-600 text-[var(--ds-text-primary)] flex items-center justify-center shrink-0 transition-colors"
+                            title="Girar 90°"
+                            aria-label="Girar card 90 graus"
+                        >
+                            <RotateCw size={11} />
+                        </button>
+                    </div>
+                    <GripHorizontal size={12} className="text-slate-600 dark:text-neutral-300 opacity-70 shrink-0" />
                 </div>
-                <span className="text-[10px] font-extrabold text-center break-words leading-tight text-[var(--ds-text-primary)] w-full">
-                    {cable.name}
-                </span>
+
+                <div
+                    className={cn(
+                        'w-full flex items-center justify-center overflow-visible',
+                        isSideways && 'min-h-[48px]'
+                    )}
+                >
+                    <div
+                        className="flex flex-col items-center justify-center text-center"
+                        style={uprightStyle}
+                    >
+                        <span className="text-[10px] font-extrabold break-words leading-tight text-[var(--ds-text-primary)] max-w-[84px]">
+                            {cable.name}
+                        </span>
+                        <span className="text-[7px] font-mono font-bold px-1 py-0.5 rounded bg-white/75 dark:bg-neutral-800 text-[var(--ds-text-primary)] border border-slate-400/50 dark:border-neutral-600 leading-none mt-0.5">
+                            Lado {isSource ? 'A' : 'B'}
+                        </span>
+                    </div>
+                </div>
             </div>
 
             {!isCollapsed && (
@@ -482,12 +638,14 @@ export const CableCard = memo(({
                                 isSpotlight={Boolean(spotlightKeys && spotlightKeys.has(key))}
                                 signalText={signalByPortKey.get(key) || ''}
                                 showTags={showTags}
+                                cardRotation={normRot}
                                 onPortSelect={onPortSelect}
                             />
                         );
                     })}
                 </div>
             )}
+            </div>
         </div>
     );
 });
