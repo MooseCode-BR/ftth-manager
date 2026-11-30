@@ -59,6 +59,7 @@ export const useDetailPanelState = ({
     pendingConn,
     setPendingConn,
     closeGuardRef,
+    enableDraft = true,
 }) => {
     const [collapsedGroups, setCollapsedGroups] = useState(new Set());
     const [expandedSections, setExpandedSections] = useState(new Set());
@@ -259,17 +260,25 @@ export const useDetailPanelState = ({
 
     const draftUpdateLabel = useCallback(
         (labelMap) => {
+            if (!enableDraft) {
+                updateLabelDB && updateLabelDB(labelMap);
+                return;
+            }
             if (history.isComparing || !labelMap) return;
             history.pushChange((prev) => ({
                 ...prev,
                 labelOverrides: { ...prev.labelOverrides, ...labelMap },
             }));
         },
-        [history.isComparing, history.pushChange]
+        [enableDraft, updateLabelDB, history.isComparing, history.pushChange]
     );
 
     const draftUpdateSignal = useCallback(
         (signalMap, targetId) => {
+            if (!enableDraft) {
+                updateSignalDB && updateSignalDB(signalMap, targetId);
+                return;
+            }
             if (history.isComparing || !signalMap) return;
             history.pushChange((prev) => {
                 const nextSignals = { ...prev.signalOverrides };
@@ -279,7 +288,7 @@ export const useDetailPanelState = ({
                 return { ...prev, signalOverrides: nextSignals };
             });
         },
-        [history.isComparing, history.pushChange]
+        [enableDraft, updateSignalDB, history.isComparing, history.pushChange]
     );
 
     // --- Commit em lote das alterações pendentes no Firebase ---
@@ -599,6 +608,13 @@ export const useDetailPanelState = ({
         let upstreamSignals = [];
         const target = effectiveItems.find((i) => i.id === targetId);
 
+        // Pre-popula visited com a própria porta para evitar que o sinal local faça eco de volta como upstream
+        const selfVisited = new Set([`${targetId}-${portIndex}-${side}`]);
+        if (target?.type === 'CABLE') {
+            selfVisited.add(`${targetId}-${portIndex}-A`);
+            selfVisited.add(`${targetId}-${portIndex}-B`);
+        }
+
         if (target?.type === 'SPLITTER' && portIndex !== 0 && portIndex !== '0') {
             upstreamSignals = getSignalInfo(
                 effectiveItems,
@@ -607,7 +623,8 @@ export const useDetailPanelState = ({
                 effectiveSignalNames,
                 targetId,
                 0,
-                'A'
+                'A',
+                new Set(selfVisited)
             );
         } else {
             const conn = findConnection(effectiveConnections, targetId, portIndex, side);
@@ -620,7 +637,8 @@ export const useDetailPanelState = ({
                     effectiveSignalNames,
                     isT ? conn.fromId : conn.toId,
                     isT ? conn.fromPort : conn.toPort,
-                    isT ? conn.fromSide : conn.toSide
+                    isT ? conn.fromSide : conn.toSide,
+                    new Set(selfVisited)
                 );
             }
         }

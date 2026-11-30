@@ -2253,6 +2253,9 @@ const App = () => {
         }
 
         if (!targetProjectId) {
+            targetProjectId = activeProjectId || null;
+        }
+        if (!targetProjectId) {
             return { item, targetProjectId: null, targetOwner: null };
         }
 
@@ -2298,6 +2301,15 @@ const App = () => {
                 { merge: true }
             );
         }
+        // Atualização otimista local para evitar flash/reset antes do onSnapshot retornar em produção
+        setPortLabels((prev) => {
+            const next = { ...prev };
+            for (const [k, val] of entries) {
+                if (typeof val === 'string' && val.trim() === '') delete next[k];
+                else next[k] = val;
+            }
+            return next;
+        });
     });
 
     const updateSignalDB = (v, explicitItemId = null) => dbAction(async () => {
@@ -2341,6 +2353,21 @@ const App = () => {
                 { merge: true }
             );
         }
+        // Atualização otimista local para evitar flash/reset antes do onSnapshot retornar em produção
+        setSignalNames((prev) => {
+            const next = { ...prev };
+            for (const [k, val] of entries) {
+                const isEmpty = !val || (
+                    typeof val === 'object' &&
+                    !Array.isArray(val) &&
+                    (!val.local || val.local.length === 0) &&
+                    (val.allowed === null || val.allowed === undefined)
+                );
+                if (isEmpty) delete next[k];
+                else next[k] = val;
+            }
+            return next;
+        });
     });
 
     // Padrões de Cabo - GLOBAL

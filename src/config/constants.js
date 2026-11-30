@@ -96,4 +96,4 @@ export const ATTENUATION = {
     }
 };
 
-export const VERSAO = '0.15.5'
+export const VERSAO = '2.0.0'

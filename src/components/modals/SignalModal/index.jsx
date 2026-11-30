@@ -21,9 +21,10 @@ import {
 import { DS, ICON_SIZES, cn } from '../../../theme/designSystem';
 
 const SignalModal = ({ portKey, initialConfig, upstreamSignals = [], onSave, onClose }) => {
-    const initialLocal =
-        initialConfig?.local ||
-        (typeof initialConfig === 'string' ? [{ id: uuidv4(), name: initialConfig }] : []);
+    const initialLocal = Array.isArray(initialConfig)
+        ? initialConfig
+        : initialConfig?.local ||
+          (typeof initialConfig === 'string' ? [{ id: uuidv4(), name: initialConfig }] : []);
 
     const [localSignals, setLocalSignals] = useState(initialLocal);
     const [allowedIds, setAllowedIds] = useState(
