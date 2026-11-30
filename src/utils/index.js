@@ -119,15 +119,20 @@ export const getSignalInfo = (items, connections, portLabels, signalConfigs, ite
     // Junta com os sinais locais
     const result = [...filtered, ...localSignals];
 
-    // Remove duplicatas finais (preservando isLit = true caso o mesmo sinal venha aceso por algum caminho)
+    // Remove duplicatas finais (sinais locais sempre têm prioridade sobre ecos de upstream; preserva isLit = true)
     const finalMap = new Map();
-    result.forEach(s => {
+    filtered.forEach(s => {
         const existing = finalMap.get(s.id);
-        if (!existing) {
-            finalMap.set(s.id, s);
-        } else if (s.isLit && !existing.isLit) {
-            finalMap.set(s.id, { ...existing, isLit: true });
+        if (!existing || (s.isLit && !existing.isLit)) {
+            finalMap.set(s.id, existing ? { ...existing, isLit: true } : s);
         }
+    });
+    localSignals.forEach(s => {
+        const existing = finalMap.get(s.id);
+        finalMap.set(s.id, {
+            ...s,
+            isLit: Boolean(s.isLit || existing?.isLit),
+        });
     });
     return Array.from(finalMap.values());
 };

@@ -35,7 +35,7 @@ const CableDetailPanel = (props) => {
         onTraceRequest,
     } = props;
 
-    const state = useDetailPanelState(props);
+    const state = useDetailPanelState({ ...props, enableDraft: false });
     const [expandedSide, setExpandedSide] = useState(null); // null | 'A' | 'B'
 
     // Reseta a expansão ao trocar de cabo ou reabrir o painel
