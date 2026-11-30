@@ -6,10 +6,10 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { ArrowLeftRight, Activity, Edit3, X } from 'lucide-react';
+import { ArrowLeftRight, Activity, Edit3, X, Lightbulb, LightbulbOff } from 'lucide-react';
 
 import { ABNT_COLORS } from '../../config/constants';
-import { findConnection, getSignalInfo, calculatePower } from '../../utils';
+import { findConnection, getSignalInfo, isFiberLit, calculatePower } from '../../utils';
 import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 import {
@@ -213,6 +213,7 @@ const CableDetailPanel = (props) => {
                                         mergedSignals.push(s);
                                     }
                                 });
+                                const lit = isFiberLit([...sigA, ...sigB]);
 
                                 // Potência óptica (prioriza Lado A, com fallback para Lado B)
                                 const powerA = calculatePower(items, connections, item.id, portIndex, 'A');
@@ -262,6 +263,18 @@ const CableDetailPanel = (props) => {
                                                     >
                                                         <Edit3 size={11} />
                                                     </button>
+                                                    <span
+                                                        className={cn(
+                                                            'inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0',
+                                                            lit
+                                                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                                                                : 'bg-[var(--ds-surface-subtle)] text-[var(--ds-text-muted)] border-[var(--ds-border-default)]'
+                                                        )}
+                                                        title={lit ? 'Fibra acesa (com luz)' : 'Fibra apagada (sem luz)'}
+                                                    >
+                                                        {lit ? <Lightbulb size={10} /> : <LightbulbOff size={10} />}
+                                                        <span>{lit ? 'Acesa' : 'Apagada'}</span>
+                                                    </span>
                                                     {power !== null && (
                                                         <span
                                                             className={cn(

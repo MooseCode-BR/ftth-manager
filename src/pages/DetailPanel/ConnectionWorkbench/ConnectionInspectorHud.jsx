@@ -5,7 +5,7 @@
  */
 
 import React, { memo } from 'react';
-import { ArrowLeftRight, Zap, Trash2, X, User, Clock } from 'lucide-react';
+import { ArrowLeftRight, Zap, Trash2, X, User, Clock, Lightbulb, LightbulbOff } from 'lucide-react';
 import useUserInfo from '../../../hooks/useUserInfo';
 import { DS, cn } from '../../../theme/designSystem';
 
@@ -29,6 +29,8 @@ const formatShortDate = (dateStr) => {
 const ConnectionInspectorHud = memo(({
     connectionDetails,
     isPinned,
+    hasBottomDraftBar = false,
+    isComparingOriginal = false,
     onDisconnect,
     onClose,
 }) => {
@@ -45,6 +47,7 @@ const ConnectionInspectorHud = memo(({
         fromColor,
         toColor,
         signals = [],
+        isLit = false,
         createdAt,
         modifiedAt,
     } = connectionDetails;
@@ -55,7 +58,14 @@ const ConnectionInspectorHud = memo(({
 
     return (
         <div
-            className="pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-40 flex justify-center px-3"
+            className={cn(
+                'pointer-events-none absolute inset-x-0 z-40 flex justify-center px-3 transition-all duration-200',
+                hasBottomDraftBar && isComparingOriginal
+                    ? 'bottom-[7.25rem] sm:bottom-[7.75rem]'
+                    : hasBottomDraftBar
+                        ? 'bottom-[4.5rem] sm:bottom-[5rem]'
+                        : 'bottom-3 sm:bottom-4'
+            )}
         >
             <div
                 onPointerDown={(e) => e.stopPropagation()}
@@ -91,8 +101,23 @@ const ConnectionInspectorHud = memo(({
                                 <span className="truncate">{toLabel}</span>
                             </span>
 
-                            <span className="ml-auto sm:ml-1 text-[9px] font-brand uppercase tracking-widest px-1.5 py-0.5 rounded bg-[var(--ds-surface-subtle)] border border-[var(--ds-border-default)] text-[var(--ds-text-muted)] shrink-0">
-                                {type === 'PATCH' ? 'Patch' : 'Fusão'}
+                            <span className="ml-auto sm:ml-1 inline-flex items-center gap-1.5 shrink-0">
+                                <span
+                                    className={cn(
+                                        'inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded border',
+                                        isLit
+                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/35'
+                                            : 'bg-[var(--ds-surface-subtle)] text-[var(--ds-text-muted)] border-[var(--ds-border-default)]'
+                                    )}
+                                    title={isLit ? 'Fibra acesa (com luz)' : 'Fibra apagada (sem luz)'}
+                                >
+                                    {isLit ? <Lightbulb size={10} /> : <LightbulbOff size={10} />}
+                                    <span>{isLit ? 'Acesa' : 'Apagada'}</span>
+                                </span>
+
+                                <span className="text-[9px] font-brand uppercase tracking-widest px-1.5 py-0.5 rounded bg-[var(--ds-surface-subtle)] border border-[var(--ds-border-default)] text-[var(--ds-text-muted)]">
+                                    {type === 'PATCH' ? 'Patch' : 'Fusão'}
+                                </span>
                             </span>
                         </div>
 

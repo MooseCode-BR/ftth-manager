@@ -1383,19 +1383,21 @@ const App = () => {
             });
         }
         else if (modalConfig.mode === 'INTERNAL_DEVICE') {
+            const persistInternal = modalConfig.onCustomSave || saveItem;
             // Equipamentos internos (OLT/DIO) não precisam de Lat/Lng pois herdam do Pai (POP/Caixa)
             if (modalConfig.itemType === 'OLT') {
                 const interfaces = data.manualInterfaces.map((iface, i) => ({ id: Date.now() + i, name: iface.name, portCount: parseInt(iface.portCount) }));
-                saveItem({ id, type: 'OLT', name: data.name, uplinkCount: parseInt(data.uplinks), interfaces, parentId: modalConfig.parentId, _projectId: finalProjectId }); // <--- Usando o finalProjectId garantido
+                persistInternal({ id, type: 'OLT', name: data.name, uplinkCount: parseInt(data.uplinks), interfaces, parentId: modalConfig.parentId, _projectId: finalProjectId });
             } else if (modalConfig.itemType === 'DIO') {
                 const cards = data.manualInterfaces.map((iface, i) => ({ id: Date.now() + i, name: iface.name, portCount: parseInt(iface.portCount) }));
-                saveItem({ id, type: 'DIO', name: data.name, cards, parentId: modalConfig.parentId, ports: 0, _projectId: finalProjectId });
+                persistInternal({ id, type: 'DIO', name: data.name, cards, parentId: modalConfig.parentId, ports: 0, _projectId: finalProjectId });
             } else {
-                saveItem({ id, type: modalConfig.itemType, name: data.name, ports: parseInt(data.ports), parentId: modalConfig.parentId, _projectId: finalProjectId });
+                persistInternal({ id, type: modalConfig.itemType, name: data.name, ports: parseInt(data.ports), parentId: modalConfig.parentId, _projectId: finalProjectId });
             }
         }
         else if (modalConfig.mode === 'SPLITTER') {
-            saveItem({ id, type: 'SPLITTER', name: data.name, ports: parseInt(data.ports) + 1, parentId: modalConfig.parentId, _projectId: finalProjectId });
+            const persistSplitter = modalConfig.onCustomSave || saveItem;
+            persistSplitter({ id, type: 'SPLITTER', name: data.name, ports: parseInt(data.ports) + 1, parentId: modalConfig.parentId, _projectId: finalProjectId });
         }
 
         setModalConfig(null);
@@ -1487,12 +1489,12 @@ const App = () => {
             }
         }
         else {         // Seleção Normal
-            setDetailId(node.id);
+            requestDetailTransition(node.id);
         }
     };
 
-    // Função auxiliar para garantir que só acessamos o banco se tiver usuário
-    const dbAction = (fn) => { if (user && db) fn(); };
+    // Função auxiliar para garantir que só acessamos o banco se tiver usuário (retorna Promise para await em lote)
+    const dbAction = (fn) => (user && db ? fn() : undefined);
 
     const saveItem = (item) => dbAction(async () => {
         let finalProjectId = null;
@@ -2814,10 +2816,10 @@ const App = () => {
 
     const handleAddSlotConfirm = async (name, portCount) => {
         if (!slotModalConfig) return;
-        const { item, type } = slotModalConfig;
+        const { item, type, onCustomSave } = slotModalConfig;
 
-        // Recupera o item mais atual (para não sobrescrever mudanças)
-        const currentItem = items.find(i => i.id === item.id);
+        // Recupera o item mais atual (no rascunho ou no estado global)
+        const currentItem = onCustomSave ? item : items.find(i => i.id === item.id);
         if (!currentItem) return;
 
         try {
@@ -2828,7 +2830,9 @@ const App = () => {
                     portCount: parseInt(portCount)
                 };
                 const updatedInterfaces = [...(currentItem.interfaces || []), newInterface];
-                await saveItem({ ...currentItem, interfaces: updatedInterfaces });
+                const updated = { ...currentItem, interfaces: updatedInterfaces };
+                if (onCustomSave) onCustomSave(updated);
+                else await saveItem(updated);
             }
             else if (type === 'DIO') {
                 const newCard = {
@@ -2837,7 +2841,9 @@ const App = () => {
                     portCount: parseInt(portCount)
                 };
                 const updatedCards = [...(currentItem.cards || []), newCard];
-                await saveItem({ ...currentItem, cards: updatedCards });
+                const updated = { ...currentItem, cards: updatedCards };
+                if (onCustomSave) onCustomSave(updated);
+                else await saveItem(updated);
             }
         } catch (error) {
             console.error(error);
@@ -4474,13 +4480,23 @@ const App = () => {
         return () => clearTimeout(timer);
     }, [isRightDrawerOpen, detailedItem?.id, detailedItem?.type, rightDrawerId]);
 
-    // Botão Voltar nativo (smartphone/PC) fecha drawers e painéis na ordem LIFO
+    const detailCloseGuardRef = useRef(null);
+    const requestDetailTransition = (nextId) => {
+        const proceed = () => {
+            setDetailId(nextId);
+            if (!nextId) setPendingConn(null);
+        };
+        if (detailId && detailId !== nextId && detailCloseGuardRef.current) {
+            detailCloseGuardRef.current(proceed);
+        } else {
+            proceed();
+        }
+    };
+
+    // Botão Voltar nativo (smartphone/PC) fecha drawers e painéis na ordem LIFO (com guarda de alterações não salvas)
     useBackHandler(isProjectManagerOpen, () => setIsProjectManagerOpen(false));
     useBackHandler(isFilterPanelOpen, () => setIsFilterPanelOpen(false));
-    useBackHandler(isRightDrawerOpen, () => {
-        setDetailId(null);
-        setPendingConn(null);
-    });
+    useBackHandler(isRightDrawerOpen, () => requestDetailTransition(null));
 
     // Fecha o painel de nó maximizado ao pressionar ESC (quando não houver sub-modal aberto na frente)
     useEffect(() => {
@@ -4683,7 +4699,7 @@ const App = () => {
                                 // GUARD: Bloqueia abertura do detail panel para itens restritos
                                 const targetItem = items.find(i => i.id === id);
                                 if (targetItem?._readOnly) return;
-                                setDetailId(id);
+                                requestDetailTransition(id);
                                 if (coords && coords.lat != null) {
                                     setLastCableClickCoords(coords);
                                 }
@@ -4972,6 +4988,7 @@ const App = () => {
                             <DetailPanel
                                 itemId={rightDrawerId}
                                 isMaximized={isNodePanelMaximized}
+                                closeGuardRef={detailCloseGuardRef}
                                 items={items}
                                 connections={connections}
                                 portLabels={portLabels}
@@ -4998,7 +5015,7 @@ const App = () => {
                                 onInfoRequest={openInfoModal}
                                 onDelete={(id) => deleteItem(id)}
                                 onOpenPhotos={(item) => setPhotoModalData(item)}
-                                onAddSlotRequest={(item, type) => { const nextIndex = type === 'OLT' ? (item.interfaces?.length || 0) : (item.cards?.length || 0); setSlotModalConfig({ item, type, nextIndex }); }}
+                                onAddSlotRequest={(item, type, onCustomSave) => { const nextIndex = type === 'OLT' ? (item.interfaces?.length || 0) : (item.cards?.length || 0); setSlotModalConfig({ item, type, nextIndex, onCustomSave }); }}
                                 onSplitCable={splitCable}
                                 onTraceRequest={handleTraceSignal}
                                 onOpenNotes={(item) => setNotesModalConfig({ itemId: item.id, title: `Nota: ${item.name}`, initialNotes: item.notes, onSave: (newText) => { saveItem({ ...item, notes: newText }); setNotesModalConfig(null); }, onClose: () => setNotesModalConfig(null) })}
