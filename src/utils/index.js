@@ -31,10 +31,11 @@ export const getSignalInfo = (items, connections, portLabels, signalConfigs, ite
 
     if (config) {
         if (typeof config === 'string') {
-            localSignals = [{ id: 'legacy-' + uniqueKey, name: config }];
+            localSignals = [{ id: 'legacy-' + uniqueKey, name: config, isLit: false }];
         }
         else {
-            localSignals = config.local || [];
+            const localIsLit = config.isLit === true;
+            localSignals = (config.local || []).map(s => ({ ...s, isLit: localIsLit }));
             allowedIds = config.allowed || null;
         }
     }
@@ -118,9 +119,21 @@ export const getSignalInfo = (items, connections, portLabels, signalConfigs, ite
     // Junta com os sinais locais
     const result = [...filtered, ...localSignals];
 
-    // Remove duplicatas finais
-    return Array.from(new Map(result.map(s => [s.id, s])).values());
+    // Remove duplicatas finais (preservando isLit = true caso o mesmo sinal venha aceso por algum caminho)
+    const finalMap = new Map();
+    result.forEach(s => {
+        const existing = finalMap.get(s.id);
+        if (!existing) {
+            finalMap.set(s.id, s);
+        } else if (s.isLit && !existing.isLit) {
+            finalMap.set(s.id, { ...existing, isLit: true });
+        }
+    });
+    return Array.from(finalMap.values());
 };
+
+// Retorna true se houver pelo menos um sinal com luz (fibra acesa)
+export const isFiberLit = (signals) => Array.isArray(signals) && signals.some(s => s?.isLit === true);
 //==================================================//
 
 

@@ -185,11 +185,12 @@ const PixiConnectionsLayer = forwardRef(({ isDarkMode }, ref) => {
                 ctx.bezierCurveTo(cx1, cy1, cx2, cy2, x2, y2);
                 ctx.stroke();
 
-                ctx.globalAlpha = 1;
-                ctx.lineWidth = 5;
+                ctx.globalAlpha = line.isLit ? 1 : 0.72;
+                ctx.lineWidth = line.isLit ? 5 : 4;
             } else {
-                ctx.globalAlpha = hasFocus ? 0.28 : 0.92;
-                ctx.lineWidth = 3;
+                const baseAlpha = line.isLit ? 0.96 : 0.36;
+                ctx.globalAlpha = hasFocus ? baseAlpha * 0.35 : baseAlpha;
+                ctx.lineWidth = line.isLit ? 3.2 : 2.3;
             }
 
             const f = halves.first;
@@ -261,7 +262,6 @@ const PixiConnectionsLayer = forwardRef(({ isDarkMode }, ref) => {
         const { lines, hoveredId, selectedId } = renderDataRef.current;
         const activeId = selectedId || hoveredId;
         const hasFocus = Boolean(activeId);
-        const dimAlpha = hasFocus ? 0.26 : 0.94;
         const outlineColor = isDarkRef.current ? 0x000000 : 0xffffff;
 
         let activeLine = null;
@@ -278,11 +278,20 @@ const PixiConnectionsLayer = forwardRef(({ isDarkMode }, ref) => {
             const f = halves.first;
             const s = halves.second;
 
-            // Contorno sutil para contraste (especialmente fibra branca no fundo claro ou preta no escuro)
+            // Fibras apagadas aparecem ainda coloridas, porém mais opacas e discretas
+            const lineAlpha = line.isLit
+                ? (hasFocus ? 0.28 : 0.98)
+                : (hasFocus ? 0.14 : 0.36);
+            const lineWidth = line.isLit ? 3.3 : 2.3;
+            const outlineAlpha = line.isLit
+                ? (hasFocus ? 0.12 : 0.38)
+                : (hasFocus ? 0.05 : 0.14);
+
+            // Contorno sutil para contraste
             gBase.lineStyle({
-                width: 4.4,
+                width: lineWidth + 1.4,
                 color: outlineColor,
-                alpha: hasFocus ? 0.12 : 0.35,
+                alpha: outlineAlpha,
                 cap: PIXI.LINE_CAP.ROUND,
                 join: PIXI.LINE_JOIN.ROUND,
             });
@@ -291,9 +300,9 @@ const PixiConnectionsLayer = forwardRef(({ isDarkMode }, ref) => {
 
             // Primeira metade (cor da porta de origem)
             gBase.lineStyle({
-                width: 3,
+                width: lineWidth,
                 color: line.fromColorInt,
-                alpha: dimAlpha,
+                alpha: lineAlpha,
                 cap: PIXI.LINE_CAP.ROUND,
                 join: PIXI.LINE_JOIN.ROUND,
             });
@@ -302,9 +311,9 @@ const PixiConnectionsLayer = forwardRef(({ isDarkMode }, ref) => {
 
             // Segunda metade (cor da porta de destino)
             gBase.lineStyle({
-                width: 3,
+                width: lineWidth,
                 color: line.toColorInt,
-                alpha: dimAlpha,
+                alpha: lineAlpha,
                 cap: PIXI.LINE_CAP.ROUND,
                 join: PIXI.LINE_JOIN.ROUND,
             });
@@ -526,6 +535,7 @@ const PixiConnectionsLayer = forwardRef(({ isDarkMode }, ref) => {
                     toColor: l.toColor,
                     fromColorInt: hexToInt(l.fromColor, 0x94a3b8),
                     toColorInt: hexToInt(l.toColor, 0x94a3b8),
+                    isLit: Boolean(l.isLit),
                     geom: computeCurveGeometry(l.fromPos, l.toPos),
                 };
             }

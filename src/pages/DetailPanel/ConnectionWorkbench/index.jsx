@@ -14,7 +14,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallba
 import { Cable, X } from 'lucide-react';
 
 import { ABNT_COLORS } from '../../../config/constants';
-import { findConnection, getSignalInfo } from '../../../utils';
+import { findConnection, getSignalInfo, isFiberLit } from '../../../utils';
 import PixiConnectionsLayer from './PixiConnectionsLayer';
 import { DeviceCard, CableCard, getPortKey } from './WorkbenchCards';
 import WorkbenchToolbar from './WorkbenchToolbar';
@@ -277,23 +277,28 @@ const ConnectionWorkbench = ({
         return { connectionByPortKey: byPort, connectionById: byId };
     }, [connections]);
 
-    // Cache de sinais ópticos por porta (calculado uma única vez quando os dados mudam)
-    const signalByPortKey = useMemo(() => {
-        const map = new Map();
-        if (!showTags) return map;
+    // Cache de sinais ópticos e estado acesa/apagada por porta (calculado uma única vez quando os dados mudam)
+    const { signalByPortKey, litByPortKey } = useMemo(() => {
+        const sigMap = new Map();
+        const litMap = new Map();
 
         for (let i = 0; i < allPorts.length; i++) {
             const p = allPorts[i];
-            const isDIOFront = (p.item.type === 'DIO' || p.item.name?.includes('DIO')) && p.side === 'FRONT';
-            if (isDIOFront) continue;
-
+            const key = getPortKey(p.item.id, p.portIndex, p.side);
             const sigs = getSignalInfo(items, connections, portLabels, signalNames, p.item.id, p.portIndex, p.side);
             if (sigs && sigs.length > 0) {
-                const key = getPortKey(p.item.id, p.portIndex, p.side);
-                map.set(key, sigs.map((s) => s.name).join(' | '));
+                if (isFiberLit(sigs)) {
+                    litMap.set(key, true);
+                }
+                if (showTags) {
+                    const isDIOFront = (p.item.type === 'DIO' || p.item.name?.includes('DIO')) && p.side === 'FRONT';
+                    if (!isDIOFront) {
+                        sigMap.set(key, sigs.map((s) => s.name).join(' | '));
+                    }
+                }
             }
         }
-        return map;
+        return { signalByPortKey: sigMap, litByPortKey: litMap };
     }, [showTags, allPorts, items, connections, portLabels, signalNames]);
 
     // Portas destacadas quando uma conexão está em hover ou selecionada no HUD
@@ -328,6 +333,7 @@ const ConnectionWorkbench = ({
             fromColor: fromPort?.color?.hex || (fromPort?.isPatchPanel ? '#fcaf17' : fromPort?.isInput ? '#22c55e' : fromPort?.isUplink ? '#38bdf8' : '#94a3b8'),
             toColor: toPort?.color?.hex || (toPort?.isPatchPanel ? '#fcaf17' : toPort?.isInput ? '#22c55e' : toPort?.isUplink ? '#38bdf8' : '#94a3b8'),
             signals,
+            isLit: isFiberLit(signals),
             createdBy: conn.createdBy,
             createdAt: conn.createdAt,
             modifiedBy: conn.modifiedBy,
@@ -435,11 +441,12 @@ const ConnectionWorkbench = ({
                 toPos,
                 fromColor: fromPortInfo?.color?.hex || (fromPortInfo?.isPatchPanel ? '#fcaf17' : fromPortInfo?.isInput ? '#22c55e' : fromPortInfo?.isUplink ? '#38bdf8' : '#94a3b8'),
                 toColor: toPortInfo?.color?.hex || (toPortInfo?.isPatchPanel ? '#fcaf17' : toPortInfo?.isInput ? '#22c55e' : toPortInfo?.isUplink ? '#38bdf8' : '#94a3b8'),
+                isLit: Boolean(litByPortKey.get(fromKey) || litByPortKey.get(toKey)),
             });
         }
 
         pixiRef.current.updateLines(lines, hoveredLineIdRef.current, selectedLineIdRef.current);
-    }, [connections, isPortCollapsed, getPortWorldPos, portByKey]);
+    }, [connections, isPortCollapsed, getPortWorldPos, portByKey, litByPortKey]);
 
     const measurePortOffsets = useCallback(() => {
         const worldEl = worldLayerRef.current;

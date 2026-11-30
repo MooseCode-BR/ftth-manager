@@ -8,11 +8,11 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import {
     Trash2, Activity, ArrowRightLeft, Edit3, X, FileDown,
     ChevronDown, ChevronRight, Layers, Camera, FileText,
-    GripVertical, Route, MoreVertical, Info, Plus
+    GripVertical, Route, MoreVertical, Info, Plus, Lightbulb, LightbulbOff
 } from 'lucide-react';
 
 import { ABNT_COLORS, ITEM_TYPES } from '../../config/constants';
-import { findConnection, getSignalInfo, calculatePower } from '../../utils';
+import { findConnection, getSignalInfo, isFiberLit, calculatePower } from '../../utils';
 import { generateNodeReport } from '../../utils/pdfGenerator';
 import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
@@ -1512,6 +1512,7 @@ export const PortRow = ({
     const uKey = `${targetItem.id}-${portIndex}-${side}`;
     const conn = findConnection(connections, targetItem.id, portIndex, side);
     const sig = getSignalInfo(items, connections, portLabels, signalNames, targetItem.id, portIndex, side);
+    const lit = isFiberLit(sig);
     const power = calculatePower(items, connections, targetItem.id, portIndex, side);
 
     // Cores técnicas semânticas para potência óptica (dBm)
@@ -1611,6 +1612,19 @@ export const PortRow = ({
                         >
                             <Edit3 size={11} />
                         </button>
+
+                        <span
+                            className={cn(
+                                'inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0',
+                                lit
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                                    : 'bg-[var(--ds-surface-subtle)] text-[var(--ds-text-muted)] border-[var(--ds-border-default)]'
+                            )}
+                            title={lit ? 'Fibra acesa (com luz)' : 'Fibra apagada (sem luz)'}
+                        >
+                            {lit ? <Lightbulb size={10} /> : <LightbulbOff size={10} />}
+                            <span>{lit ? 'Acesa' : 'Apagada'}</span>
+                        </span>
 
                         {power !== null && (
                             <span className={cn('text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border', powerColor)}>
