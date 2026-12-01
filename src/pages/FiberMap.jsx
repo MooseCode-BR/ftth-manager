@@ -874,7 +874,7 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
 
     // Abre o Popup automaticamente assim que o marcador selecionado é montado no DOM (vindo do clique no WebGL)
     useEffect(() => {
-        if (isSelected && !isPickingMode && !item._readOnly && markerRef.current) {
+        if (isSelected && !isPickingMode && markerRef.current) {
             const timer = setTimeout(() => {
                 if (markerRef.current && !markerRef.current.isPopupOpen()) {
                     markerRef.current.openPopup();
@@ -882,7 +882,7 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
             }, 15);
             return () => clearTimeout(timer);
         }
-    }, [isSelected, isPickingMode, item.id, item._readOnly]);
+    }, [isSelected, isPickingMode, item.id]);
 
     // --- BLINDAGEM NATIVA DO ARRASTE (CORRIGIDA PARA CLUSTERS) ---
     useEffect(() => {
@@ -924,14 +924,17 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
 
             switch (e.key.toLowerCase()) {
                 case 'd':
+                    if (item._readOnly) break;
                     e.preventDefault();
                     setIsUnlocked(prev => !prev);
                     break;
                 case 'enter':
+                    if (item._readOnly) break;
                     e.preventDefault();
                     if (onOpen) onOpen(item.id);
                     break;
                 case 'e':
+                    if (item._readOnly) break;
                     e.preventDefault();
                     if (onEdit) onEdit(item.id, item.name);
                     break;
@@ -945,6 +948,7 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
                     window.open(mapsUrl, '_blank', 'noopener,noreferrer');
                     break;
                 case 'delete':
+                    if (item._readOnly) break;
                     e.preventDefault();
                     if (onDelete) onDelete(item.id);
                     break;
@@ -1045,7 +1049,7 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
             {/* Não renderiza o Popup quando está no modo de seleção de nós para cabos,
                 pois o Leaflet abre o popup nativamente ao clicar no Marker,
                 interrompendo o fluxo de seleção do 2º nó. */}
-            {!isPickingMode && !item._readOnly && (
+            {!isPickingMode && (
                 <Popup
                     closeButton={false}
                     autoPan={false}
@@ -1066,49 +1070,53 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
                                 // e.stopPropagation() já é feito no DraggableToolbar
                             }}>
 
-                            {/* Botão MOVER / TRAVAR */}
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    e.preventDefault();
-                                    setIsUnlocked(!isUnlocked);
-                                }}
-                                className={`w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium rounded-lg transition-colors text-left ${isUnlocked
-                                    ? 'bg-green-500/10 text-green-700 dark:text-green-400 hover:bg-green-500/20'
-                                    : 'bg-transparent text-gray-700 dark:text-gray-200 hover:bg-white/50 dark:hover:bg-neutral-800'
-                                    }`}
-                                title={isUnlocked ? "Bloquear Posição" : "Liberar Movimento"}
-                            >
-                                {isUnlocked ? <Unlock size={16} /> : <Lock size={16} />}
-                                <span className="flex-1">{isUnlocked ? "Travar Posição" : "Destravar Posição"}</span>
-                                <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">D</span>
-                            </button>
+                            {!item._readOnly && (
+                                <>
+                                    {/* Botão MOVER / TRAVAR */}
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            e.preventDefault();
+                                            setIsUnlocked(!isUnlocked);
+                                        }}
+                                        className={`w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium rounded-lg transition-colors text-left ${isUnlocked
+                                            ? 'bg-green-500/10 text-green-700 dark:text-green-400 hover:bg-green-500/20'
+                                            : 'bg-transparent text-gray-700 dark:text-gray-200 hover:bg-white/50 dark:hover:bg-neutral-800'
+                                            }`}
+                                        title={isUnlocked ? "Bloquear Posição" : "Liberar Movimento"}
+                                    >
+                                        {isUnlocked ? <Unlock size={16} /> : <Lock size={16} />}
+                                        <span className="flex-1">{isUnlocked ? "Travar Posição" : "Destravar Posição"}</span>
+                                        <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">D</span>
+                                    </button>
 
-                            {/* Botão DETALHES */}
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (onOpen) onOpen(item.id);
-                                }}
-                                className="w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-transparent hover:bg-white/50 dark:hover:bg-neutral-800 rounded-lg transition-colors text-left"
-                            >
-                                <DoorOpen size={16} />
-                                <span className="flex-1">Abrir Detalhes</span>
-                                <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">Enter</span>
-                            </button>
+                                    {/* Botão DETALHES */}
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (onOpen) onOpen(item.id);
+                                        }}
+                                        className="w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-transparent hover:bg-white/50 dark:hover:bg-neutral-800 rounded-lg transition-colors text-left"
+                                    >
+                                        <DoorOpen size={16} />
+                                        <span className="flex-1">Abrir Detalhes</span>
+                                        <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">Enter</span>
+                                    </button>
 
-                            {/* Botão EDITAR */}
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (onEdit) onEdit(item.id, item.name);
-                                }}
-                                className="w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-transparent hover:bg-white/50 dark:hover:bg-neutral-800 rounded-lg transition-colors text-left"
-                            >
-                                <Edit3 size={16} />
-                                <span className="flex-1">Editar Item</span>
-                                <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">E</span>
-                            </button>
+                                    {/* Botão EDITAR */}
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (onEdit) onEdit(item.id, item.name);
+                                        }}
+                                        className="w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-transparent hover:bg-white/50 dark:hover:bg-neutral-800 rounded-lg transition-colors text-left"
+                                    >
+                                        <Edit3 size={16} />
+                                        <span className="flex-1">Editar Item</span>
+                                        <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">E</span>
+                                    </button>
+                                </>
+                            )}
 
                             {/* Botão COPIAR COORDENADAS */}
                             <button
@@ -1137,21 +1145,25 @@ const DraggableMarker = memo(({ item, position, saveItem, onNodeClick, isSelecte
                                 <span className="text-[10px] text-gray-400 dark:text-gray-500 font-bold px-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">A</span>
                             </button>
 
-                            {/* Linha Divisória */}
-                            <div className="h-px bg-gray-300/50 dark:bg-gray-600/50 my-0.5 mx-1"></div>
+                            {!item._readOnly && (
+                                <>
+                                    {/* Linha Divisória */}
+                                    <div className="h-px bg-gray-300/50 dark:bg-gray-600/50 my-0.5 mx-1"></div>
 
-                            {/* Botão EXCLUIR */}
-                            <button
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (onDelete) onDelete(item.id);
-                                }}
-                                className="w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium text-red-600 dark:text-red-400 bg-transparent hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors text-left"
-                            >
-                                <Trash2 size={16} />
-                                <span className="flex-1">Excluir Item</span>
-                                <span className="text-[10px] text-red-400 font-bold px-1 rounded bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">Del</span>
-                            </button>
+                                    {/* Botão EXCLUIR */}
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (onDelete) onDelete(item.id);
+                                        }}
+                                        className="w-full flex items-center gap-3 px-2.5 py-2 text-sm font-medium text-red-600 dark:text-red-400 bg-transparent hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors text-left"
+                                    >
+                                        <Trash2 size={16} />
+                                        <span className="flex-1">Excluir Item</span>
+                                        <span className="text-[10px] text-red-400 font-bold px-1 rounded bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">Del</span>
+                                    </button>
+                                </>
+                            )}
 
                         </div>
                     </DraggableToolbar>

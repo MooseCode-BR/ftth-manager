@@ -664,7 +664,7 @@ const App = () => {
         }
         priorityProjectIdsRef.current = priorityIds;
 
-        const GEOMETRY_ONLY_FIELDS = ['id', 'color', 'lat', 'lng', 'name', 'lastEditor', 'type', 'fromNode', 'toNode', 'waypoints', 'parentId', 'fiberCount'];
+        const GEOMETRY_ONLY_FIELDS = ['id', 'color', 'lat', 'lng', 'name', 'lastEditor', 'type', 'fromNode', 'toNode', 'waypoints', 'parentId', 'fiberCount', 'tags'];
 
         // Função para anexar listeners por projeto
         const attachProjectListener = (projMeta) => {
@@ -715,6 +715,20 @@ const App = () => {
             if (!isRestricted) {
                 projectUnsubs.push(createListener('connections', 'connections'));
                 projectUnsubs.push(createListener('settings', 'settings'));
+            } else {
+                // Perfil Ativação: escuta apenas settings/tags para permitir filtragem no mapa sem expor sinais/rótulos
+                const unsubTags = onSnapshot(doc(db, `${basePath}/settings`, 'tags'), (snap) => {
+                    const tagsSettings = snap.exists()
+                        ? [{ id: 'tags', ...snap.data(), _projectId: pid }]
+                        : [];
+                    setProjectDataCache(prev => ({
+                        ...prev,
+                        [pid]: { ...prev[pid], settings: tagsSettings, _loaded: true }
+                    }));
+                }, (error) => {
+                    console.error(`Erro ao sincronizar tags do projeto ${pid}:`, error);
+                });
+                projectUnsubs.push(unsubTags);
             }
 
             projectListenersRef.current.set(pid, projectUnsubs);
@@ -977,6 +991,32 @@ const App = () => {
             return true;
         });
     }, [connections, visibleProjectIds]);
+
+    /**
+     * Derivação das tags pertencentes apenas aos projetos atualmente visíveis no mapa.
+     * Mantém projectTags completo para gerenciamento/edição, mas exibe no filtro apenas tags de projetos visíveis.
+     */
+    const visibleProjectTags = useMemo(() => {
+        if (!projectTags || visibleProjectIds.length === 0) return {};
+
+        const filtered = {};
+        Object.entries(projectTags).forEach(([tagId, tag]) => {
+            if (tag?._projectId && visibleProjectIds.includes(tag._projectId)) {
+                filtered[tagId] = tag;
+            }
+        });
+        return filtered;
+    }, [projectTags, visibleProjectIds]);
+
+    // Remove automaticamente tags selecionadas no filtro caso o projeto dono deixe de estar visível
+    useEffect(() => {
+        if (selectedFilterTags.length === 0) return;
+        const availableNames = new Set(Object.values(visibleProjectTags).map(t => t.name));
+        setSelectedFilterTags(prev => {
+            const next = prev.filter(name => availableNames.has(name));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [visibleProjectTags]);
 
     // Função auxiliar: obtém a localização atual do usuário via GPS
     // Retorna { lat, lng } ou null se não conseguir (sem travar a busca)
@@ -1246,6 +1286,7 @@ const App = () => {
 
     // Função para salvar/editar uma única tag diretamente nas configurações do projeto focado
     const handleSaveSingleProjectTag = async (projectId, ownerId, tagId, tagName) => {
+        if (isProjectReadOnly(projectId)) return;
         try {
             const tagRef = doc(db, `artifacts/ftth-production/users/${ownerId}/projects/${projectId}/settings`, 'tags');
 
@@ -1263,6 +1304,7 @@ const App = () => {
 
     // Função para deletar uma tag apagando seu campo no Firestore settings/tags
     const handleDeleteProjectTag = async (projectId, ownerId, tagId, tagName) => {
+        if (isProjectReadOnly(projectId)) return;
         if (!window.confirm(`Tem certeza que deseja excluir a tag "${tagName}"? Ela será removida do catálogo do projeto.`)) return;
 
         try {
@@ -2882,7 +2924,7 @@ const App = () => {
 
     const renameItem = (id, oldName) => {
         const item = items.find(i => i.id === id);
-        if (!item) return;
+        if (!item || item._readOnly || (item._projectId && isProjectReadOnly(item._projectId))) return;
 
         // REGRA DE OURO: O targetProjectId pertence ao item. Fallback apenas se o item for órfão na UI (raro)
         const targetProjectId = item._projectId || activeProjectId;
@@ -2989,6 +3031,9 @@ const App = () => {
     };
 
     const deleteItem = (id) => {
+        const targetItem = items.find(i => i.id === id);
+        if (!targetItem || targetItem._readOnly || (targetItem._projectId && isProjectReadOnly(targetItem._projectId))) return;
+
         // 1. VERIFICAÇÃO DE CABOS (Proteção de Topologia)
         // Se houver algum cabo chegando ou saindo deste nó, bloqueia.
         const attachedCables = items.filter(i => i.type === 'CABLE' && (i.fromNode === id || i.toNode === id));
@@ -4678,7 +4723,10 @@ const App = () => {
                 onConfirmRequest={openConfirm}
                 onClose={() => setIsProjectManagerOpen(false)}
                 isDarkMode={isDarkMode}
-                onOpenProjectTags={(project) => setTagManagementProject(project)}
+                onOpenProjectTags={(project) => {
+                    if (!project || isProjectReadOnly(project.id)) return;
+                    setTagManagementProject(project);
+                }}
             />
 
             {/* --- SUB-MODAL DE GERENCIAMENTO DE TAGS POR PROJETO --- */}
@@ -4946,7 +4994,7 @@ const App = () => {
                 <TagsFilterPanel
                     isOpen={isFilterPanelOpen}
                     onClose={() => setIsFilterPanelOpen(false)}
-                    projectTags={projectTags}
+                    projectTags={visibleProjectTags}
                     selectedFilterTags={selectedFilterTags}
                     setSelectedFilterTags={setSelectedFilterTags}
                 />
