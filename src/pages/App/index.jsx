@@ -11,7 +11,7 @@ import './styles.css';
 // useMemo: Hook para memoizar valores computados e otimizar performance
 // useCallback: Hook para memoizar funções e evitar re-criações desnecessárias
 // memo: Higher-Order Component para memoizar componentes e evitar re-renders desnecessários
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 
 // ============================================================================
 // GERAÇÃO DE IDs ÚNICOS E RENDERIZAÇÃO
@@ -88,7 +88,7 @@ import { InitialSplashScreen } from '../../components/InitialSplashScreen';
 import { ModalPortal, hasOpenModals, useBackHandler } from '../../components/ModalPortal';
 import { DS, cn } from '../../theme/designSystem';
 import InstallPwaPopup from '../../components/InstallPwaPopup';
-import TagsFilterPanel from '../../components/TagsFilterPanel';
+import MapExplorerPanel from '../../components/MapExplorerPanel';
 import ProjectTagsModal from '../../components/modals/ProjectTagsModal';
 
 // ============================================================================
@@ -173,8 +173,11 @@ const App = () => {
     const [tagManagementProject, setTagManagementProject] = useState(null); // Armazena o objeto do projeto focado
     const [projectTags, setProjectTags] = useState({}); // Cache de todas as tags visíveis
     const [selectedFilterTags, setSelectedFilterTags] = useState([]); // Array de nomes das tags para o filtro
-    // 1. Controle de visibilidade do painel (Adicione nos states do topo)
+    const [selectedFilterTypes, setSelectedFilterTypes] = useState([]); // Array de tipos de item para o filtro
+    const [hiddenItemIds, setHiddenItemIds] = useState(() => new Set()); // Itens ocultados individualmente na sessão
+    // 1. Controle de visibilidade e maximização do Explorador/Filtros do Mapa
     const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+    const [isExplorerMaximized, setIsExplorerMaximized] = useState(false);
 
     const [myProjects, setMyProjects] = useState([]);      // Projetos que EU criei
 
@@ -948,33 +951,50 @@ const App = () => {
 
     }, [projectDataCache, myProjects.length, sharedProjects.length, isProjectsMetadataLoading]);
 
+    // Itens de topo (mapa) pertencentes apenas aos projetos atualmente visíveis (obedece o "olho" do projeto)
+    const visibleProjectMapItems = useMemo(() => {
+        if (!items || !Array.isArray(items)) return [];
+        return items.filter(item => {
+            if (item.parentId) return false;
+            if (item._projectId && !visibleProjectIds.includes(item._projectId)) return false;
+            return true;
+        });
+    }, [items, visibleProjectIds]);
+
     // DERIVAÇÕES DE ITENS E CONEXÕES VISÍVEIS
-    // Filtra para o Mapa apenas os itens de projetos ativos (com "olho" aberto) e tags selecionadas
+    // Filtra para o Mapa apenas os itens de projetos ativos (com "olho" aberto), tipos, tags e visibilidade individual
     const visibleItems = useMemo(() => {
         if (!items || !Array.isArray(items)) return [];
 
         return items.filter(item => {
             // 1. Filtro de Visibilidade por Projeto (O Olhinho do Projeto)
-            // Se o item pertence a um projeto que NÃO está visível, oculta do mapa
             if (item._projectId && !visibleProjectIds.includes(item._projectId)) {
                 return false;
             }
 
-            // 2. Lógica do Filtro de Tags
+            // 2. Filtro de Visibilidade Individual (olhinho por item no Explorador)
+            if (hiddenItemIds.size > 0 && hiddenItemIds.has(item.id)) {
+                return false;
+            }
+
+            // 3. Filtro por Tipo de Item (CTO, CEO, CABLE, AREA, etc.)
+            if (selectedFilterTypes.length > 0 && !selectedFilterTypes.includes(item.type)) {
+                return false;
+            }
+
+            // 4. Lógica do Filtro de Tags (combinado com Tipo via AND)
             if (selectedFilterTags.length > 0) {
-                // Montamos o nome (maiúsculo) de todas as tags do item
                 const itemTagNames = (item.tags || [])
                     .map(tId => projectTags[tId]?.name)
                     .filter(Boolean);
 
-                // Verifica se o item possui pelo menos uma das tags selecionadas no filtro
                 if (!itemTagNames.some(name => selectedFilterTags.includes(name))) {
                     return false;
                 }
             }
-            return true; // Passou no filtro
+            return true; // Passou em todos os filtros
         });
-    }, [items, visibleProjectIds, selectedFilterTags, projectTags]);
+    }, [items, visibleProjectIds, hiddenItemIds, selectedFilterTypes, selectedFilterTags, projectTags]);
 
     /**
      * Derivação das conexões visíveis no mapa.
@@ -1017,6 +1037,97 @@ const App = () => {
             return next.length === prev.length ? prev : next;
         });
     }, [visibleProjectTags]);
+
+    // Remove automaticamente tipos selecionados no filtro caso não existam mais nos projetos visíveis
+    useEffect(() => {
+        if (selectedFilterTypes.length === 0) return;
+        const availableTypes = new Set(visibleProjectMapItems.map(i => i.type));
+        setSelectedFilterTypes(prev => {
+            const next = prev.filter(type => availableTypes.has(type));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [visibleProjectMapItems]);
+
+    // Calcula coordenadas de foco no mapa para Nós, Cabos (ponto médio) e Áreas (centroide)
+    const getItemFocusCoords = useCallback((targetItem) => {
+        if (!targetItem) return null;
+
+        if (targetItem.lat != null && targetItem.lng != null) {
+            return [Number(targetItem.lat), Number(targetItem.lng)];
+        }
+
+        if (targetItem.type === 'CABLE') {
+            const pts = [];
+            const nodeA = items.find(i => i.id === targetItem.fromNode);
+            const nodeB = items.find(i => i.id === targetItem.toNode);
+            if (nodeA?.lat != null && nodeA?.lng != null) pts.push([Number(nodeA.lat), Number(nodeA.lng)]);
+            if (Array.isArray(targetItem.waypoints)) {
+                targetItem.waypoints.forEach(wp => {
+                    if (Array.isArray(wp) && wp.length >= 2) pts.push([Number(wp[0]), Number(wp[1])]);
+                    else if (wp?.lat != null && wp?.lng != null) pts.push([Number(wp.lat), Number(wp.lng)]);
+                });
+            }
+            if (nodeB?.lat != null && nodeB?.lng != null) pts.push([Number(nodeB.lat), Number(nodeB.lng)]);
+            if (pts.length === 0) return null;
+            if (pts.length === 1) return pts[0];
+            // Ponto médio ao longo da polilinha
+            const midIdx = Math.floor((pts.length - 1) / 2);
+            const a = pts[midIdx];
+            const b = pts[Math.min(midIdx + 1, pts.length - 1)];
+            return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        }
+
+        if (targetItem.type === 'AREA' && Array.isArray(targetItem.positions) && targetItem.positions.length > 0) {
+            let sumLat = 0;
+            let sumLng = 0;
+            let count = 0;
+            targetItem.positions.forEach(p => {
+                const lat = Array.isArray(p) ? Number(p[0]) : Number(p?.lat);
+                const lng = Array.isArray(p) ? Number(p[1]) : Number(p?.lng);
+                if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+                    sumLat += lat;
+                    sumLng += lng;
+                    count++;
+                }
+            });
+            if (count > 0) return [sumLat / count, sumLng / count];
+        }
+
+        return null;
+    }, [items]);
+
+    const handleFlyToMapItem = useCallback((targetItem) => {
+        const coords = getItemFocusCoords(targetItem);
+        if (!coords) {
+            openAlert("Sem coordenadas", "Este item não possui localização definida no mapa.");
+            return;
+        }
+        setFlyToCoords({ coords, id_solicitacao: Date.now() });
+    }, [getItemFocusCoords]);
+
+    const toggleItemVisibility = useCallback((itemId) => {
+        setHiddenItemIds(prev => {
+            const next = new Set(prev);
+            if (next.has(itemId)) next.delete(itemId);
+            else next.add(itemId);
+            return next;
+        });
+    }, []);
+
+    const setManyItemsVisibility = useCallback((itemIds, shouldHide) => {
+        setHiddenItemIds(prev => {
+            const next = new Set(prev);
+            itemIds.forEach(id => {
+                if (shouldHide) next.add(id);
+                else next.delete(id);
+            });
+            return next;
+        });
+    }, []);
+
+    const clearHiddenItems = useCallback(() => {
+        setHiddenItemIds(new Set());
+    }, []);
 
     // Função auxiliar: obtém a localização atual do usuário via GPS
     // Retorna { lat, lng } ou null se não conseguir (sem travar a busca)
@@ -4553,10 +4664,36 @@ const App = () => {
     }, [isRightDrawerOpen, detailedItem?.id, detailedItem?.type, rightDrawerId]);
 
     const detailCloseGuardRef = useRef(null);
-    const requestDetailTransition = (nextId) => {
+    const reopenExplorerOnDetailCloseRef = useRef({ reopen: false, wasMaximized: false });
+
+    const restoreExplorerIfNeeded = () => {
+        if (reopenExplorerOnDetailCloseRef.current.reopen) {
+            const { wasMaximized } = reopenExplorerOnDetailCloseRef.current;
+            reopenExplorerOnDetailCloseRef.current = { reopen: false, wasMaximized: false };
+            setIsFilterPanelOpen(true);
+            setIsExplorerMaximized(wasMaximized);
+        }
+    };
+
+    const requestDetailTransition = (nextId, onDone) => {
         const proceed = () => {
             setDetailId(nextId);
-            if (!nextId) setPendingConn(null);
+            if (!nextId) {
+                setPendingConn(null);
+                if (!onDone) {
+                    restoreExplorerIfNeeded();
+                } else {
+                    reopenExplorerOnDetailCloseRef.current = { reopen: false, wasMaximized: false };
+                }
+            }
+            if (nextId) {
+                if (isFilterPanelOpen) {
+                    reopenExplorerOnDetailCloseRef.current = { reopen: true, wasMaximized: isExplorerMaximized };
+                    setIsFilterPanelOpen(false);
+                    setIsExplorerMaximized(false);
+                }
+            }
+            if (onDone) onDone();
         };
         if (detailId && detailId !== nextId && detailCloseGuardRef.current) {
             detailCloseGuardRef.current(proceed);
@@ -4565,23 +4702,58 @@ const App = () => {
         }
     };
 
+    const closeExplorerPanel = () => {
+        setIsFilterPanelOpen(false);
+        setIsExplorerMaximized(false);
+    };
+
+    const toggleExplorerPanel = () => {
+        if (isFilterPanelOpen) {
+            closeExplorerPanel();
+            return;
+        }
+        if (detailId) {
+            requestDetailTransition(null, () => setIsFilterPanelOpen(true));
+        } else {
+            setIsFilterPanelOpen(true);
+        }
+    };
+
+    const isAnyRightDockedOpen =
+        (isRightDrawerOpen && !isNodePanelMaximized) ||
+        (isFilterPanelOpen && !isExplorerMaximized);
+
     // Botão Voltar nativo (smartphone/PC) fecha drawers e painéis na ordem LIFO (com guarda de alterações não salvas)
     useBackHandler(isProjectManagerOpen, () => setIsProjectManagerOpen(false));
-    useBackHandler(isFilterPanelOpen, () => setIsFilterPanelOpen(false));
+    useBackHandler(isFilterPanelOpen, () => {
+        if (isExplorerMaximized) {
+            setIsExplorerMaximized(false);
+        } else {
+            closeExplorerPanel();
+        }
+    });
     useBackHandler(isRightDrawerOpen, () => requestDetailTransition(null));
 
-    // Fecha o painel de nó maximizado ao pressionar ESC (quando não houver sub-modal aberto na frente)
+    // Fecha o painel de nó maximizado ou o Explorador ao pressionar ESC (quando não houver sub-modal aberto na frente)
     useEffect(() => {
-        if (!isNodeDrawerOpen || !isNodePanelMaximized) return;
+        if (!(isNodeDrawerOpen && isNodePanelMaximized) && !isFilterPanelOpen) return;
         const handleEsc = (e) => {
             if (hasOpenModals()) return;
             if (e.key === 'Escape') {
-                setIsNodePanelMaximized(false);
+                if (isNodeDrawerOpen && isNodePanelMaximized) {
+                    setIsNodePanelMaximized(false);
+                } else if (isFilterPanelOpen) {
+                    if (isExplorerMaximized) {
+                        setIsExplorerMaximized(false);
+                    } else {
+                        closeExplorerPanel();
+                    }
+                }
             }
         };
         window.addEventListener('keydown', handleEsc);
         return () => window.removeEventListener('keydown', handleEsc);
-    }, [isNodeDrawerOpen, isNodePanelMaximized]);
+    }, [isNodeDrawerOpen, isNodePanelMaximized, isFilterPanelOpen, isExplorerMaximized]);
 
     // --- 1. TELA DE BOOT INICIAL (ESTILO INSTAGRAM — MODO ESCURO FIXO) ---
     if (authLoading || !splashMinTimeElapsed) {
@@ -4796,7 +4968,7 @@ const App = () => {
                                 setInteractionMode('SELECT');
                             }}
                             isLeftPanelOpen={isProjectManagerOpen}
-                            isRightPanelOpen={isRightDrawerOpen && !isNodePanelMaximized}
+                            isRightPanelOpen={isAnyRightDockedOpen}
 
                         />
                     </div>
@@ -4807,7 +4979,7 @@ const App = () => {
                     className={`absolute inset-y-0 z-[40] pointer-events-none transition-[left,right] duration-300 ease-in-out ${
                         isProjectManagerOpen ? 'left-0 md:left-[23rem]' : 'left-0'
                     } ${
-                        isRightDrawerOpen && !isNodePanelMaximized ? 'right-0 md:right-[24rem]' : 'right-0'
+                        isAnyRightDockedOpen ? 'right-0 md:right-[24rem]' : 'right-0'
                     }`}
                 >
 
@@ -4980,26 +5152,44 @@ const App = () => {
                         setIsDarkMode={setIsDarkMode}
                         onOpenSettings={() => setIsSettingsOpen(true)}
                         onNewClient={() => setInteractionMode('ADD_CLIENT')}
-                        toggleFilterPanel={() => setIsFilterPanelOpen(!isFilterPanelOpen)}
+                        toggleFilterPanel={toggleExplorerPanel}
                         onManageProjects={() => setIsProjectManagerOpen(prev => !prev)}
                         isProjectManagerOpen={isProjectManagerOpen}
                         pendingNotificationsCount={pendingInvites.length + incomingTransfers.length}
                         isTagFilterOpen={isFilterPanelOpen}
-                        toggleTagFilter={() => setIsFilterPanelOpen(!isFilterPanelOpen)}
-                        activeFilterCount={selectedFilterTags.length}
+                        toggleTagFilter={toggleExplorerPanel}
+                        activeFilterCount={selectedFilterTags.length + selectedFilterTypes.length + hiddenItemIds.size}
                     />
                 )}
 
-                {/* --- COMPONENTE ISOLADO DE FILTRO DE TAGS --- */}
-                <TagsFilterPanel
+                </div>
+
+                {/* --- EXPLORADOR & FILTROS DO MAPA (Painel Lateral Direito no Desktop / Bottom Sheet no Mobile) --- */}
+                <MapExplorerPanel
                     isOpen={isFilterPanelOpen}
-                    onClose={() => setIsFilterPanelOpen(false)}
+                    onClose={closeExplorerPanel}
+                    isMaximized={isExplorerMaximized}
+                    onToggleMaximize={setIsExplorerMaximized}
+                    mapItems={visibleProjectMapItems}
                     projectTags={visibleProjectTags}
+                    selectedFilterTypes={selectedFilterTypes}
+                    setSelectedFilterTypes={setSelectedFilterTypes}
                     selectedFilterTags={selectedFilterTags}
                     setSelectedFilterTags={setSelectedFilterTags}
+                    hiddenItemIds={hiddenItemIds}
+                    onToggleItemVisibility={toggleItemVisibility}
+                    onSetManyItemsVisibility={setManyItemsVisibility}
+                    onClearHiddenItems={clearHiddenItems}
+                    getItemFocusCoords={getItemFocusCoords}
+                    onFlyToItem={handleFlyToMapItem}
+                    onOpenDetails={(id) => {
+                        const targetItem = items.find(i => i.id === id);
+                        if (targetItem?._readOnly) return;
+                        requestDetailTransition(id);
+                    }}
+                    onEditItem={renameItem}
+                    onDeleteItem={deleteItem}
                 />
-
-                </div>
 
                 {/* 5. SETTINGS MODAL (Novo Centralizador) */}
                 {isSettingsOpen && (
@@ -5073,6 +5263,7 @@ const App = () => {
                                 close={() => {
                                     setDetailId(null);
                                     setPendingConn(null);
+                                    restoreExplorerIfNeeded();
                                 }}
                                 openAddModal={setModalConfig}
                                 onEditRequest={renameItem}
