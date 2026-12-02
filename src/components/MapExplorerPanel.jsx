@@ -21,6 +21,7 @@ import {
     Hexagon,
     Layers,
     RotateCcw,
+    Download,
 } from 'lucide-react';
 import { ITEM_TYPES } from '../config/constants';
 import { DS, ICON_SIZES, cn } from '../theme/designSystem';
@@ -92,6 +93,7 @@ const MapExplorerPanel = ({
     onOpenDetails,
     onEditItem,
     onDeleteItem,
+    onExportKML,
 }) => {
     const [searchQuery, setSearchQuery] = useState('');
     const [filtersExpanded, setFiltersExpanded] = useState(true);
@@ -436,6 +438,18 @@ const MapExplorerPanel = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                        {onExportKML && (
+                            <button
+                                type="button"
+                                onClick={onExportKML}
+                                className={cn(DS.button.hoverExpandBase, DS.button.hoverExpandIdle)}
+                                title="Exportar KML dos itens visíveis"
+                                aria-label="Exportar KML dos itens visíveis"
+                            >
+                                <Download size={ICON_SIZES.sm} className="shrink-0" />
+                                <span className={DS.button.hoverExpandLabel}>KML</span>
+                            </button>
+                        )}
                         {hasActiveFilters && (
                             <button
                                 type="button"

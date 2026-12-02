@@ -5,11 +5,12 @@
  * rastreio e status de conexão em cada extremidade.
  */
 
-import React, { useState, useEffect } from 'react';
-import { ArrowLeftRight, Activity, Edit3, X, Lightbulb, LightbulbOff } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ArrowLeftRight, Activity, Edit3, X, Lightbulb, LightbulbOff, Ruler } from 'lucide-react';
 
 import { ABNT_COLORS } from '../../config/constants';
-import { findConnection, getSignalInfo, isFiberLit, calculatePower } from '../../utils';
+import { findConnection, getSignalInfo, isFiberLit, calculatePower, calculateCableLength } from '../../utils';
+import SpecificationsSection from '../../components/SpecificationsSection';
 import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 import {
@@ -69,6 +70,8 @@ const CableDetailPanel = (props) => {
     const nodeB = items.find((i) => i.id === item.toNode);
     const nameA = nodeA ? nodeA.name : 'Desconhecido';
     const nameB = nodeB ? nodeB.name : 'Desconhecido';
+    const cableLengthMeters = useMemo(() => calculateCableLength(item, items), [item, items]);
+    const formattedLengthPrecise = `${cableLengthMeters.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} m`;
 
     return (
         <div
@@ -79,7 +82,7 @@ const CableDetailPanel = (props) => {
         >
             <DetailHeader
                 item={item}
-                typeBadge={`Cabo Óptico · ${item.ports} Fibras`}
+                typeBadge="Cabo Óptico"
                 showTabs={false}
                 showReport={false}
                 compactActions={true}
@@ -175,7 +178,21 @@ const CableDetailPanel = (props) => {
                                 </span>
                             </button>
                         </div>
+
+                        {/* Medida total do cabo em metros (incluindo curvas/waypoints) */}
+                        <div className="mt-2.5 pt-2 border-t border-[var(--ds-border-subtle)] flex items-center justify-between gap-2 text-xs">
+                            <span className="flex items-center gap-1.5 text-[var(--ds-text-muted)] font-semibold">
+                                <Ruler size={13} className="text-[var(--ds-text-accent)] shrink-0" />
+                                <span>Extensão do cabo</span>
+                            </span>
+                            <span className="font-mono font-extrabold text-[var(--ds-text-primary)]">
+                                {formattedLengthPrecise}
+                            </span>
+                        </div>
                     </div>
+
+                    {/* Linha colapsável Especificações (recolhida por padrão) */}
+                    <SpecificationsSection item={item} />
 
                     {/* Lista em Coluna Única das Fibras e seus Sinais */}
                     <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] overflow-hidden shadow-sm">
@@ -186,6 +203,9 @@ const CableDetailPanel = (props) => {
 
                         <div className="px-4 py-2.5 bg-[var(--ds-surface-subtle)] border-b border-[var(--ds-border-default)] flex items-center justify-between">
                             <span className={DS.text.muted}>Padrão ABNT</span>
+                            <span className={DS.text.muted}>
+                                {item.ports} {item.ports === 1 ? 'Fibra' : 'Fibras'}
+                            </span>
                         </div>
 
                         <div className="divide-y divide-[var(--ds-border-subtle)]">

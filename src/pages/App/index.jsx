@@ -280,6 +280,7 @@ const App = () => {
     const [isLoading, setIsLoading] = useState(false);  //Está carregando dados pós-login?
     const [isBackupModalOpen, setIsBackupModalOpen] = useState(false); // Modal de Salvar Backup
     const [isKMLExportModalOpen, setIsKMLExportModalOpen] = useState(false); // Modal de Exportar KML
+    const [kmlExportInitialMode, setKmlExportInitialMode] = useState(null); // 'FULL' | 'VISIBLE' | null (automático)
 
     // --- ESTADOS DE INTERFACE ---
     const [pendingConn, setPendingConn] = useState(null); //Conexao pendente
@@ -1505,6 +1506,11 @@ const App = () => {
         console.log("9. IDs Finais de Tags Processadas para o BD:", processedTagIds);
         console.log("============================================");
 
+        const extraMeta = {
+            ...(data.specs ? { specs: data.specs } : {}),
+            ...(data.notes ? { notes: data.notes } : {}),
+        };
+
         if (modalConfig.mode === 'NODE') {
             saveItem({
                 id,
@@ -1516,8 +1522,8 @@ const App = () => {
                 color: data.nodeColor,
                 parentId: null,
                 iconType: data.iconType,
-                tags: processedTagIds
-
+                tags: processedTagIds,
+                ...extraMeta,
                 // Nó raiz usa o projeto ativo padrão (saveItem lida com isso se não passarmos _projectId)
             });
         }
@@ -1532,7 +1538,8 @@ const App = () => {
                 fromNode: modalConfig.fromNode.id,
                 toNode: modalConfig.toNode.id,
                 tags: processedTagIds,
-                _projectId: finalProjectId // <--- ALINHADO COM A DECISÃO DE PROJETO (ANTES ESTAVA FORÇANDO O fromNode)
+                _projectId: finalProjectId, // <--- ALINHADO COM A DECISÃO DE PROJETO (ANTES ESTAVA FORÇANDO O fromNode)
+                ...extraMeta,
             });
         }
         else if (modalConfig.mode === 'INTERNAL_DEVICE') {
@@ -1540,17 +1547,17 @@ const App = () => {
             // Equipamentos internos (OLT/DIO) não precisam de Lat/Lng pois herdam do Pai (POP/Caixa)
             if (modalConfig.itemType === 'OLT') {
                 const interfaces = data.manualInterfaces.map((iface, i) => ({ id: Date.now() + i, name: iface.name, portCount: parseInt(iface.portCount) }));
-                persistInternal({ id, type: 'OLT', name: data.name, uplinkCount: parseInt(data.uplinks), interfaces, parentId: modalConfig.parentId, _projectId: finalProjectId });
+                persistInternal({ id, type: 'OLT', name: data.name, uplinkCount: parseInt(data.uplinks), interfaces, parentId: modalConfig.parentId, _projectId: finalProjectId, ...extraMeta });
             } else if (modalConfig.itemType === 'DIO') {
                 const cards = data.manualInterfaces.map((iface, i) => ({ id: Date.now() + i, name: iface.name, portCount: parseInt(iface.portCount) }));
-                persistInternal({ id, type: 'DIO', name: data.name, cards, parentId: modalConfig.parentId, ports: 0, _projectId: finalProjectId });
+                persistInternal({ id, type: 'DIO', name: data.name, cards, parentId: modalConfig.parentId, ports: 0, _projectId: finalProjectId, ...extraMeta });
             } else {
-                persistInternal({ id, type: modalConfig.itemType, name: data.name, ports: parseInt(data.ports), parentId: modalConfig.parentId, _projectId: finalProjectId });
+                persistInternal({ id, type: modalConfig.itemType, name: data.name, ports: parseInt(data.ports), parentId: modalConfig.parentId, _projectId: finalProjectId, ...extraMeta });
             }
         }
         else if (modalConfig.mode === 'SPLITTER') {
             const persistSplitter = modalConfig.onCustomSave || saveItem;
-            persistSplitter({ id, type: 'SPLITTER', name: data.name, ports: parseInt(data.ports) + 1, parentId: modalConfig.parentId, _projectId: finalProjectId });
+            persistSplitter({ id, type: 'SPLITTER', name: data.name, ports: parseInt(data.ports) + 1, parentId: modalConfig.parentId, _projectId: finalProjectId, ...extraMeta });
         }
 
         setModalConfig(null);
@@ -1561,7 +1568,7 @@ const App = () => {
     };
 
     const handleSaveArea = async (data) => {
-        const { name, color, colorOpacity, fillColor, fillOpacity, tags } = data;
+        const { name, color, colorOpacity, fillColor, fillOpacity, tags, specs, notes } = data;
         const finalPositions = areaModalConfig.positions;
 
         const existingArea = items.find(i => i.id === areaModalConfig.id) || {};
@@ -1585,6 +1592,8 @@ const App = () => {
             fillOpacity: fillOpacity,
             positions: finalPositions,
             tags: processedTagIds,
+            specs: specs || null,
+            ...(!areaModalConfig.id && notes ? { notes } : {}),
             _projectId: targetProjectId
         });
 
@@ -2762,7 +2771,8 @@ const App = () => {
         initialUplinks = 4,
         initialInterfaces = null,
         initialTags = [],
-        availableTags = []
+        availableTags = [],
+        initialSpecs = {}
     ) => {
         setEditModalConfig({
             title: t,
@@ -2778,10 +2788,9 @@ const App = () => {
             initialInterfaces: initialInterfaces,
             initialTags: initialTags,
             availableTags: availableTags,
-            // AQUI ESTÁ A CORREÇÃO: Adicionamos 'tags' como 8º argumento
-            onConfirm: (val, col, icon, type, ports, uplinks, interfaces, tags) => {
-                // Passamos 'tags' adiante para o callback 'cb'
-                cb(val, col, icon, type, ports, uplinks, interfaces, tags);
+            initialSpecs: initialSpecs,
+            onConfirm: (val, col, icon, type, ports, uplinks, interfaces, tags, specs) => {
+                cb(val, col, icon, type, ports, uplinks, interfaces, tags, specs);
                 setEditModalConfig(null);
             }
         });
@@ -3063,6 +3072,7 @@ const App = () => {
                 fillColor: item.fillColor,
                 fillOpacity: item.fillOpacity,
                 tags: itemTagsList,
+                specs: item.specs || {},
                 positions: item.positions
             });
             return;
@@ -3080,7 +3090,7 @@ const App = () => {
             oldName,                  // 2. Valor Inicial
 
             // 3. CALLBACK
-            async (newName, newColor, newIcon, newType, newPorts, newUplinks, newInterfaces, newTags) => {
+            async (newName, newColor, newIcon, newType, newPorts, newUplinks, newInterfaces, newTags, newSpecs) => {
 
                 const allProjects = [...myProjects, ...sharedProjects];
                 const targetProj = allProjects.find(p => p.id === targetProjectId);
@@ -3092,7 +3102,8 @@ const App = () => {
                 const updatedItem = {
                     ...item, name: newName, color: newColor,
                     ...(newIcon ? { iconType: newIcon } : {}), ...(newType ? { type: newType } : {}),
-                    tags: processedTagIds // <--- As novas tags entram aqui!
+                    tags: processedTagIds,
+                    specs: newSpecs || null,
                 };
 
                 // Salva interfaces/cards da OLT ou DIO
@@ -3137,7 +3148,8 @@ const App = () => {
             item.uplinks || 4,      // 11. initialUplinks
             item.interfaces || item.cards || null, // 12. initialInterfaces
             itemTagsList,             // 13. initialTags (Lista de objetos {id, name})
-            availableTagsList         // 14. availableTags (Lista completa para busca)
+            availableTagsList,        // 14. availableTags (Lista completa para busca)
+            item.specs || {}          // 15. initialSpecs
         );
     };
 
@@ -5189,6 +5201,10 @@ const App = () => {
                     }}
                     onEditItem={renameItem}
                     onDeleteItem={deleteItem}
+                    onExportKML={myProjects.length > 0 ? () => {
+                        setKmlExportInitialMode('VISIBLE');
+                        setIsKMLExportModalOpen(true);
+                    } : undefined}
                 />
 
                 {/* 5. SETTINGS MODAL (Novo Centralizador) */}
@@ -5198,6 +5214,7 @@ const App = () => {
                             isOpen={isSettingsOpen}
                             onClose={() => setIsSettingsOpen(false)}
                             onExportKML={() => {
+                                setKmlExportInitialMode(null);
                                 setIsKMLExportModalOpen(true);
                             }}
                             onImportKML={() => {
@@ -5347,12 +5364,14 @@ const App = () => {
                 {/* Renderização do AreaModal (Criar / Editar Área) — RightSubDrawer sempre montado */}
                 <AreaModal
                     isOpen={Boolean(areaModalConfig)}
+                    isEditing={Boolean(areaModalConfig?.id)}
                     initialValue={areaModalConfig?.defaultName}
                     initialColor={areaModalConfig?.color}
                     initialColorOpacity={areaModalConfig?.colorOpacity}
                     initialFillColor={areaModalConfig?.fillColor}
                     initialFillOpacity={areaModalConfig?.fillOpacity}
                     initialTags={areaModalConfig?.tags}
+                    initialSpecs={areaModalConfig?.specs}
                     availableTags={areaModalConfig ? Object.values(projectTags).filter(t => {
                         const targetId = String(areaModalConfig.projectId || activeProjectId || '').trim();
                         const activeId = String(activeProjectId || '').trim();
@@ -5470,12 +5489,19 @@ const App = () => {
                             isOpen={isKMLExportModalOpen}
                             onClose={() => setIsKMLExportModalOpen(false)}
                             projects={myProjects}
-                            onConfirm={async (selectedProjects) => {
+                            allItems={items}
+                            visibleItems={visibleItems}
+                            visibleProjectIds={visibleProjectIds}
+                            selectedFilterTypes={selectedFilterTypes}
+                            selectedFilterTags={selectedFilterTags}
+                            hiddenItemCount={hiddenItemIds.size}
+                            initialMode={kmlExportInitialMode}
+                            onConfirm={async (selectedProjects, exportOptions = {}) => {
                                 setIsKMLExportModalOpen(false);
                                 setIsProcessing(true);
                                 setProcessingMessage(`Gerando KML de ${selectedProjects.length} projeto(s)...`);
                                 try {
-                                    await downloadKML(
+                                    const exportedCount = await downloadKML(
                                         selectedProjects,
                                         {
                                             items,
@@ -5483,9 +5509,19 @@ const App = () => {
                                             allProjects: [...myProjects, ...sharedProjects],
                                             portLabels
                                         },
-                                        signalNames
+                                        signalNames,
+                                        exportOptions
                                     );
-                                    openAlert("Sucesso", `${selectedProjects.length} arquivo(s) KML gerado(s) com sucesso!`);
+                                    if (exportedCount > 0) {
+                                        openAlert(
+                                            "Sucesso",
+                                            exportOptions?.mode === 'VISIBLE'
+                                                ? `${exportedCount} arquivo(s) KML (itens visíveis) gerado(s) com sucesso!`
+                                                : `${exportedCount} arquivo(s) KML gerado(s) com sucesso!`
+                                        );
+                                    } else {
+                                        openAlert("Atenção", "Nenhum item disponível para exportar nos projetos selecionados.");
+                                    }
                                 } catch (e) {
                                     openAlert("Erro", "Falha ao gerar KML. Tente novamente.");
                                 } finally {

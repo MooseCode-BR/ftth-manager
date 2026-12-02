@@ -12,6 +12,7 @@ import {
 
 import { ITEM_TYPES } from '../../config/constants';
 import { SplitterIcon } from '../../components/icons';
+import SpecificationsSection from '../../components/SpecificationsSection';
 import { DS, cn } from '../../theme/designSystem';
 
 import ConnectionWorkbench from './ConnectionWorkbench';
@@ -172,6 +173,7 @@ const PopDetailPanel = (props) => {
             }}
         >
             <div className="p-2 space-y-2">
+                <SpecificationsSection item={d} compact={true} />
                 {d.type === 'OLT' ? (
                     <div className="space-y-2">
                         {d.uplinkCount > 0 && (
@@ -401,6 +403,7 @@ const PopDetailPanel = (props) => {
                     <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
                     {/* Área rolável das seções colapsáveis: Ativos -> DIO -> Splitters -> Cabos */}
                     <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-24">
+                        <SpecificationsSection item={item} className="mb-3" />
                         {devices.length === 0 && cables.length === 0 ? (
                             <div className="py-12 text-center rounded-xl border border-dashed border-[var(--ds-border-default)] bg-[var(--ds-surface-card)]">
                                 <p className={DS.text.secondary}>
