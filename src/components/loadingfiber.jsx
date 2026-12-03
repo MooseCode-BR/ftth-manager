@@ -66,8 +66,8 @@ export default function LoadingFiber({ size = 100, className = "" }) {
     return (
         <svg
             viewBox="0 0 400 500"
-            className={`max-w-full h-auto shadow-2xl ${className}`}
-            style={{ width: size }}
+            className={`max-w-full h-auto bg-transparent ${className}`}
+            style={{ width: size, background: 'transparent' }}
         >
             {/* =======================
               BANDEJA ORIGINAL DO USUÁRIO

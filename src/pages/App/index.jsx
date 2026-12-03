@@ -5243,6 +5243,7 @@ const App = () => {
                     - Abre da direita para a esquerda em todas as telas
                     - Em POP/CTO/CEO/Torre no desktop, exibe alça lateral esquerda para maximizar/restaurar lateralmente */}
                 <div
+                    data-map-inset={isRightDrawerOpen && !isNodePanelMaximized ? 'right' : undefined}
                     className={cn(
                         DS.drawer.right,
                         isNodeDrawerOpen && isNodePanelMaximized ? DS.drawer.rightMaximized : DS.drawer.rightDocked,

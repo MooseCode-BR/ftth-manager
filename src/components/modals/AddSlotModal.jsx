@@ -6,8 +6,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Layers, Plus, X } from 'lucide-react';
-import { RightSubDrawer } from '../../ModalPortal';
-import { DS, ICON_SIZES, cn } from '../../../theme/designSystem';
+import { RightSubDrawer } from '../ModalPortal';
+import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 const AddSlotModal = ({ isOpen = true, config, onConfirm, onCancel }) => {
     const snapshotRef = useRef(config || { type: 'OLT', nextIndex: 0 });

@@ -596,6 +596,7 @@ const ProjectManagerModal = ({
     return (
         <aside
             aria-hidden={!isOpen}
+            data-map-inset={isOpen ? 'left' : undefined}
             className={`
                 fixed inset-y-0 left-0 z-[100] h-full w-full md:w-[23rem]
                 md:border-r md:border-gray-200 md:dark:border-neutral-800

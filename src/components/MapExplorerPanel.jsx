@@ -369,6 +369,7 @@ const MapExplorerPanel = ({
                     : 'translate-y-full md:translate-y-0 md:translate-x-full pointer-events-none shadow-none'
             )}
             aria-hidden={!isOpen}
+            data-map-inset={isOpen && !isMaximized ? 'right-or-bottom' : undefined}
         >
             {/* ALÇA DESKTOP: centralizada verticalmente na borda esquerda (igual ao DetailPanel) */}
             {isOpen && (
