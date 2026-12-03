@@ -6,6 +6,7 @@
 import React from 'react';
 import { ITEM_TYPES } from '../../config/constants';
 import { SplitterIcon } from '../../components/icons';
+import SpecificationsSection from '../../components/SpecificationsSection';
 import { DS, cn } from '../../theme/designSystem';
 
 import ConnectionWorkbench from './ConnectionWorkbench';
@@ -118,6 +119,7 @@ const BoxDetailPanel = (props) => {
                     <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
                     {/* Área rolável de Splitters e Cabos */}
                     <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-24">
+                        <SpecificationsSection item={item} className="mb-3" />
                         {splitters.length === 0 && cables.length === 0 ? (
                             <div className="py-12 text-center rounded-xl border border-dashed border-[var(--ds-border-default)] bg-[var(--ds-surface-card)]">
                                 <p className={DS.text.secondary}>
@@ -161,6 +163,7 @@ const BoxDetailPanel = (props) => {
                                                 }}
                                             >
                                                 <div>
+                                                    <SpecificationsSection item={d} compact={true} className="px-2.5 pt-2 pb-1" />
                                                     {d.type === 'SPLITTER' && (
                                                         <PortRow
                                                             targetItem={d}

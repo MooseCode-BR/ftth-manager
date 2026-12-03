@@ -596,6 +596,7 @@ const ProjectManagerModal = ({
     return (
         <aside
             aria-hidden={!isOpen}
+            data-map-inset={isOpen ? 'left' : undefined}
             className={`
                 fixed inset-y-0 left-0 z-[100] h-full w-full md:w-[23rem]
                 md:border-r md:border-gray-200 md:dark:border-neutral-800
@@ -1323,14 +1324,16 @@ const ProjectManagerModal = ({
                                                     </span>
                                                 </div>
 
-                                                <div className="grid grid-cols-2 gap-2">
-                                                    <button
-                                                        onClick={() => onOpenProjectTags(proj)}
-                                                        className="h-10 px-3 rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-800 dark:text-gray-100 flex items-center justify-center gap-2 text-xs font-bold transition-colors"
-                                                    >
-                                                        <Tag size={16} className="shrink-0 text-blue-600 dark:text-blue-400" />
-                                                        <span className="truncate">Gerenciar Tags</span>
-                                                    </button>
+                                                <div className={`grid gap-2 ${canEdit ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                                    {canEdit && (
+                                                        <button
+                                                            onClick={() => onOpenProjectTags(proj)}
+                                                            className="h-10 px-3 rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-gray-100 dark:hover:bg-neutral-800 text-gray-800 dark:text-gray-100 flex items-center justify-center gap-2 text-xs font-bold transition-colors"
+                                                        >
+                                                            <Tag size={16} className="shrink-0 text-blue-600 dark:text-blue-400" />
+                                                            <span className="truncate">Gerenciar Tags</span>
+                                                        </button>
+                                                    )}
 
                                                     <button
                                                         onClick={() => onRevokeShare(proj.inviteId)}

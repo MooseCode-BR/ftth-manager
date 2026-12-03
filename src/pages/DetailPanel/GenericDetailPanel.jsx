@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { Save, Check, Ruler, Maximize2, StickyNote } from 'lucide-react';
 
 import { ITEM_TYPES } from '../../config/constants';
+import SpecificationsSection from '../../components/SpecificationsSection';
 import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 import {
@@ -164,6 +165,9 @@ const GenericDetailPanel = (props) => {
                         </div>
                     </div>
                 )}
+
+                {/* Especificações Técnicas (Poste e Área; oculto para Objeto) */}
+                <SpecificationsSection item={item} />
 
                 {/* Seção principal de Anotações Técnicas */}
                 <div className="flex-1 flex flex-col rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] overflow-hidden shadow-sm min-h-[260px]">

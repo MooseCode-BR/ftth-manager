@@ -5,10 +5,12 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Trash2, Settings2, Layers, PenLine, Tag, X, ChevronDown, Plus, Save, Check } from 'lucide-react';
+import { Trash2, Settings2, Layers, PenLine, Tag, X, ChevronDown, Plus, Save, Check, FileText } from 'lucide-react';
 
 import { ITEM_TYPES, OBJECT_ICONS } from '../../../config/constants';
+import { sanitizeSpecs } from '../../../config/itemSpecifications';
 import { RightSubDrawer } from '../../ModalPortal';
+import SpecificationsFields from '../../SpecificationsFields';
 import { DS, ICON_SIZES, cn } from '../../../theme/designSystem';
 
 const EMPTY_ARRAY = [];
@@ -32,6 +34,7 @@ const ItemModal = ({
     favoriteColors = EMPTY_ARRAY,
     availableTags = EMPTY_ARRAY,
     initialTags = EMPTY_ARRAY,
+    initialSpecs = EMPTY_OBJECT,
     onConfirm,
     onCancel,
 }) => {
@@ -92,6 +95,9 @@ const ItemModal = ({
     const [itemTags, setItemTags] = useState(initialTags || []);
     const [tagInput, setTagInput] = useState('');
     const [showTagSuggestions, setShowTagSuggestions] = useState(false);
+    const [specs, setSpecs] = useState(isCreate ? {} : { ...(initialSpecs || {}) });
+    const [initialNote, setInitialNote] = useState('');
+    const resolvedSpecType = isCable ? 'CABLE' : isSplitter ? 'SPLITTER' : activeType;
 
     // Sincroniza estado interno apenas quando o drawer abre (false -> true)
     const wasOpenRef = useRef(false);
@@ -131,11 +137,15 @@ const ItemModal = ({
             setCableColor((resolvedIsCable && standards && standards[resolvedPorts]) || '#334155');
             setSelectedIcon('MapPin');
             setItemTags([]);
+            setSpecs({});
+            setInitialNote('');
         } else {
             setColor(initialColor || '#334155');
             setCableColor(initialColor || '#334155');
             setSelectedIcon(initialIcon || 'MapPin');
             setItemTags(initialTags || []);
+            setSpecs({ ...(initialSpecs || {}) });
+            setInitialNote('');
         }
 
         setTagInput('');
@@ -194,7 +204,10 @@ const ItemModal = ({
 
     const handleConfirm = () => {
         if (!onConfirm) return;
+        const cleanedSpecs = sanitizeSpecs(specs, resolvedSpecType);
         if (isCreate) {
+            const supportsInitialNote = (isNode && !isObject) || isCable;
+            const trimmedNote = supportsInitialNote ? initialNote.trim() : '';
             onConfirm({
                 name,
                 ports,
@@ -204,11 +217,13 @@ const ItemModal = ({
                 nodeColor: color,
                 iconType: isObject ? selectedIcon : null,
                 tags: itemTags,
+                specs: cleanedSpecs,
+                notes: trimmedNote || undefined,
             });
         } else {
             const resolvedColor = isCable ? cableColor : color;
             const iconToSave = isObject ? selectedIcon : null;
-            onConfirm(name, resolvedColor, iconToSave, type, ports, uplinks, manualInterfaces, itemTags);
+            onConfirm(name, resolvedColor, iconToSave, type, ports, uplinks, manualInterfaces, itemTags, cleanedSpecs);
         }
     };
 
@@ -596,6 +611,32 @@ const ItemModal = ({
                             className={DS.input.base}
                             value={ports}
                             onChange={(e) => setPorts(e.target.value)}
+                        />
+                    </div>
+                )}
+
+                {/* Especificações Técnicas (disponível na criação e edição, exceto OBJECT) */}
+                {!isObject && (
+                    <SpecificationsFields
+                        itemType={resolvedSpecType}
+                        specs={specs}
+                        onChange={setSpecs}
+                    />
+                )}
+
+                {/* Anotação Inicial (somente na criação de itens de mapa — nós exceto OBJECT e cabos; itens internos não possuem anotações) */}
+                {isCreate && ((isNode && !isObject) || isCable) && (
+                    <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 shadow-sm space-y-1.5">
+                        <label className={cn(DS.text.label, 'flex items-center gap-1.5')}>
+                            <FileText size={12} className="text-[var(--ds-text-accent)]" />
+                            <span>Anotação inicial (opcional)</span>
+                        </label>
+                        <textarea
+                            rows={3}
+                            className={cn(DS.input.base, 'py-2.5 text-sm resize-y min-h-[76px]')}
+                            placeholder="Observações de campo, referências, detalhes de instalação..."
+                            value={initialNote}
+                            onChange={(e) => setInitialNote(e.target.value)}
                         />
                     </div>
                 )}

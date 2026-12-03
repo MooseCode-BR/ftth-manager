@@ -410,10 +410,15 @@ const getNodeKmlIcon = (node) => {
 };
 
 // 3. Função Principal de Download
-export const downloadKML = async (selectedProjects, data, signalConfigs) => {
-    if (!selectedProjects || selectedProjects.length === 0) return false;
+export const downloadKML = async (selectedProjects, data, signalConfigs, options = {}) => {
+    if (!selectedProjects || selectedProjects.length === 0) return 0;
 
     const { items = [], connections = [], allProjects = [], portLabels = {} } = data || {};
+    const { allowedItemIds = null, fileSuffix = '' } = options || {};
+    const allowedSet = allowedItemIds
+        ? (allowedItemIds instanceof Set ? allowedItemIds : new Set(allowedItemIds))
+        : null;
+    const isAllowed = (item) => !allowedSet || allowedSet.has(item.id);
 
     // Imports feitos uma vez fora do loop
     const { getDocs, getDoc, query, collection, doc } = await import('firebase/firestore');
@@ -489,17 +494,18 @@ export const downloadKML = async (selectedProjects, data, signalConfigs) => {
     }
 
     // 3. Monta e exporta o KML de cada projeto selecionado
+    let exportedCount = 0;
     for (const project of selectedProjects) {
         try {
-            // Separa elementos deste projeto
-            const areas = allItems.filter(i => i._projectId === project.id && i.type === 'AREA');
-            const nodes = allItems.filter(i => i._projectId === project.id && !i.parentId && i.type !== 'CABLE' && i.type !== 'AREA');
+            // Separa elementos deste projeto (respeitando allowedSet quando exportação for filtrada)
+            const areas = allItems.filter(i => i._projectId === project.id && i.type === 'AREA' && isAllowed(i));
+            const nodes = allItems.filter(i => i._projectId === project.id && !i.parentId && i.type !== 'CABLE' && i.type !== 'AREA' && isAllowed(i));
 
             // REGRA DE PERTENCIMENTO DE CABOS:
             // O cabo pertence ao projeto cujo o node onde o lado de origem (fromNode) do cabo está conectado.
             // Cabos conectando nodes de dois projetos diferentes pertencem ao projeto do nó de origem.
             const cables = allItems.filter(item => {
-                if (item.type !== 'CABLE') return false;
+                if (item.type !== 'CABLE' || !isAllowed(item)) return false;
 
                 const originNode = allItems.find(n => n.id === item.fromNode);
                 if (originNode) {
@@ -509,6 +515,11 @@ export const downloadKML = async (selectedProjects, data, signalConfigs) => {
                 // Fallback caso o nó de origem não seja encontrado
                 return item._projectId === project.id;
             });
+
+            // Evita gerar arquivo KML vazio quando filtrado
+            if (allowedSet && areas.length === 0 && nodes.length === 0 && cables.length === 0) {
+                continue;
+            }
 
             // Monta o KML do projeto
             let kmlContent = `<?xml version="1.0" encoding="UTF-8"?>
@@ -640,14 +651,15 @@ export const downloadKML = async (selectedProjects, data, signalConfigs) => {
             const blob = new Blob([kmlContent], { type: 'application/vnd.google-earth.kml+xml' });
             const safeName = project.name.replace(/[^a-z0-9à-ú ]/gi, '_');
 
-            await saveFile(blob, `${safeName}.kml`);
+            await saveFile(blob, `${safeName}${fileSuffix}.kml`);
+            exportedCount++;
 
         } catch (error) {
             console.error(`Erro ao gerar KML do projeto ${project.name}:`, error);
         }
     }
 
-    return true;
+    return exportedCount;
 };
 //=================================================//
 

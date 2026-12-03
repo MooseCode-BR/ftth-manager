@@ -5,14 +5,18 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Hexagon, Tag, X, ChevronDown, Minus, Check } from 'lucide-react';
+import { Hexagon, Tag, X, ChevronDown, Minus, Check, FileText } from 'lucide-react';
+import { sanitizeSpecs } from '../../config/itemSpecifications';
 import { RightSubDrawer } from '../ModalPortal';
+import SpecificationsFields from '../SpecificationsFields';
 import { DS, ICON_SIZES, cn } from '../../theme/designSystem';
 
 const EMPTY_ARRAY = [];
+const EMPTY_OBJECT = {};
 
 const AreaModal = ({
     isOpen = true,
+    isEditing = false,
     initialValue = '',
     initialColor = '#3b82f6',
     initialColorOpacity = 100,
@@ -20,6 +24,7 @@ const AreaModal = ({
     initialFillOpacity = 40,
     availableTags = EMPTY_ARRAY,
     initialTags = EMPTY_ARRAY,
+    initialSpecs = EMPTY_OBJECT,
     onConfirm,
     onCancel,
     onLiveUpdate,
@@ -40,6 +45,8 @@ const AreaModal = ({
     const [tagInput, setTagInput] = useState('');
     const [showTagSuggestions, setShowTagSuggestions] = useState(false);
     const [isMinimized, setIsMinimized] = useState(false);
+    const [specs, setSpecs] = useState(isEditing ? { ...(initialSpecs || {}) } : {});
+    const [initialNote, setInitialNote] = useState('');
 
     // Sincroniza estado apenas quando o drawer abre (false -> true)
     const wasOpenRef = useRef(false);
@@ -58,6 +65,8 @@ const AreaModal = ({
         setFillColor(initialFillColor || '#3b82f6');
         setFillOpacity(initialFillOpacity != null ? initialFillOpacity : 40);
         setItemTags(initialTags || []);
+        setSpecs(isEditing ? { ...(initialSpecs || {}) } : {});
+        setInitialNote('');
         setTagInput('');
         setShowTagSuggestions(false);
         setIsMinimized(false);
@@ -101,6 +110,8 @@ const AreaModal = ({
 
     const handleConfirm = () => {
         if (!onConfirm) return;
+        const cleanedSpecs = sanitizeSpecs(specs, 'AREA');
+        const trimmedNote = !isEditing ? initialNote.trim() : '';
         onConfirm({
             name,
             color,
@@ -108,6 +119,8 @@ const AreaModal = ({
             fillColor,
             fillOpacity: parseInt(fillOpacity, 10),
             tags: itemTags,
+            specs: cleanedSpecs,
+            notes: trimmedNote || undefined,
         });
     };
 
@@ -360,6 +373,30 @@ const AreaModal = ({
                             )}
                         </div>
                     </div>
+
+                    {/* Especificações Técnicas da Área */}
+                    <SpecificationsFields
+                        itemType="AREA"
+                        specs={specs}
+                        onChange={setSpecs}
+                    />
+
+                    {/* Anotação inicial (somente na criação) */}
+                    {!isEditing && (
+                        <div className="rounded-xl border border-[var(--ds-border-default)] bg-[var(--ds-surface-card)] p-3.5 shadow-sm space-y-1.5">
+                            <label className={cn(DS.text.label, 'flex items-center gap-1.5')}>
+                                <FileText size={12} className="text-[var(--ds-text-accent)]" />
+                                <span>Anotação inicial (opcional)</span>
+                            </label>
+                            <textarea
+                                rows={3}
+                                className={cn(DS.input.base, 'py-2.5 text-sm resize-y min-h-[76px]')}
+                                placeholder="Observações de campo, referências, cobertura..."
+                                value={initialNote}
+                                onChange={(e) => setInitialNote(e.target.value)}
+                            />
+                        </div>
+                    )}
                 </div>
 
                 {/* Rodapé fixo */}

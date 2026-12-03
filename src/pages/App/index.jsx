@@ -11,7 +11,7 @@ import './styles.css';
 // useMemo: Hook para memoizar valores computados e otimizar performance
 // useCallback: Hook para memoizar funções e evitar re-criações desnecessárias
 // memo: Higher-Order Component para memoizar componentes e evitar re-renders desnecessários
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 
 // ============================================================================
 // GERAÇÃO DE IDs ÚNICOS E RENDERIZAÇÃO
@@ -88,7 +88,7 @@ import { InitialSplashScreen } from '../../components/InitialSplashScreen';
 import { ModalPortal, hasOpenModals, useBackHandler } from '../../components/ModalPortal';
 import { DS, cn } from '../../theme/designSystem';
 import InstallPwaPopup from '../../components/InstallPwaPopup';
-import TagsFilterPanel from '../../components/TagsFilterPanel';
+import MapExplorerPanel from '../../components/MapExplorerPanel';
 import ProjectTagsModal from '../../components/modals/ProjectTagsModal';
 
 // ============================================================================
@@ -173,8 +173,11 @@ const App = () => {
     const [tagManagementProject, setTagManagementProject] = useState(null); // Armazena o objeto do projeto focado
     const [projectTags, setProjectTags] = useState({}); // Cache de todas as tags visíveis
     const [selectedFilterTags, setSelectedFilterTags] = useState([]); // Array de nomes das tags para o filtro
-    // 1. Controle de visibilidade do painel (Adicione nos states do topo)
+    const [selectedFilterTypes, setSelectedFilterTypes] = useState([]); // Array de tipos de item para o filtro
+    const [hiddenItemIds, setHiddenItemIds] = useState(() => new Set()); // Itens ocultados individualmente na sessão
+    // 1. Controle de visibilidade e maximização do Explorador/Filtros do Mapa
     const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+    const [isExplorerMaximized, setIsExplorerMaximized] = useState(false);
 
     const [myProjects, setMyProjects] = useState([]);      // Projetos que EU criei
 
@@ -277,6 +280,7 @@ const App = () => {
     const [isLoading, setIsLoading] = useState(false);  //Está carregando dados pós-login?
     const [isBackupModalOpen, setIsBackupModalOpen] = useState(false); // Modal de Salvar Backup
     const [isKMLExportModalOpen, setIsKMLExportModalOpen] = useState(false); // Modal de Exportar KML
+    const [kmlExportInitialMode, setKmlExportInitialMode] = useState(null); // 'FULL' | 'VISIBLE' | null (automático)
 
     // --- ESTADOS DE INTERFACE ---
     const [pendingConn, setPendingConn] = useState(null); //Conexao pendente
@@ -664,7 +668,7 @@ const App = () => {
         }
         priorityProjectIdsRef.current = priorityIds;
 
-        const GEOMETRY_ONLY_FIELDS = ['id', 'color', 'lat', 'lng', 'name', 'lastEditor', 'type', 'fromNode', 'toNode', 'waypoints', 'parentId', 'fiberCount'];
+        const GEOMETRY_ONLY_FIELDS = ['id', 'color', 'lat', 'lng', 'name', 'lastEditor', 'type', 'fromNode', 'toNode', 'waypoints', 'parentId', 'fiberCount', 'tags'];
 
         // Função para anexar listeners por projeto
         const attachProjectListener = (projMeta) => {
@@ -715,6 +719,20 @@ const App = () => {
             if (!isRestricted) {
                 projectUnsubs.push(createListener('connections', 'connections'));
                 projectUnsubs.push(createListener('settings', 'settings'));
+            } else {
+                // Perfil Ativação: escuta apenas settings/tags para permitir filtragem no mapa sem expor sinais/rótulos
+                const unsubTags = onSnapshot(doc(db, `${basePath}/settings`, 'tags'), (snap) => {
+                    const tagsSettings = snap.exists()
+                        ? [{ id: 'tags', ...snap.data(), _projectId: pid }]
+                        : [];
+                    setProjectDataCache(prev => ({
+                        ...prev,
+                        [pid]: { ...prev[pid], settings: tagsSettings, _loaded: true }
+                    }));
+                }, (error) => {
+                    console.error(`Erro ao sincronizar tags do projeto ${pid}:`, error);
+                });
+                projectUnsubs.push(unsubTags);
             }
 
             projectListenersRef.current.set(pid, projectUnsubs);
@@ -934,33 +952,50 @@ const App = () => {
 
     }, [projectDataCache, myProjects.length, sharedProjects.length, isProjectsMetadataLoading]);
 
+    // Itens de topo (mapa) pertencentes apenas aos projetos atualmente visíveis (obedece o "olho" do projeto)
+    const visibleProjectMapItems = useMemo(() => {
+        if (!items || !Array.isArray(items)) return [];
+        return items.filter(item => {
+            if (item.parentId) return false;
+            if (item._projectId && !visibleProjectIds.includes(item._projectId)) return false;
+            return true;
+        });
+    }, [items, visibleProjectIds]);
+
     // DERIVAÇÕES DE ITENS E CONEXÕES VISÍVEIS
-    // Filtra para o Mapa apenas os itens de projetos ativos (com "olho" aberto) e tags selecionadas
+    // Filtra para o Mapa apenas os itens de projetos ativos (com "olho" aberto), tipos, tags e visibilidade individual
     const visibleItems = useMemo(() => {
         if (!items || !Array.isArray(items)) return [];
 
         return items.filter(item => {
             // 1. Filtro de Visibilidade por Projeto (O Olhinho do Projeto)
-            // Se o item pertence a um projeto que NÃO está visível, oculta do mapa
             if (item._projectId && !visibleProjectIds.includes(item._projectId)) {
                 return false;
             }
 
-            // 2. Lógica do Filtro de Tags
+            // 2. Filtro de Visibilidade Individual (olhinho por item no Explorador)
+            if (hiddenItemIds.size > 0 && hiddenItemIds.has(item.id)) {
+                return false;
+            }
+
+            // 3. Filtro por Tipo de Item (CTO, CEO, CABLE, AREA, etc.)
+            if (selectedFilterTypes.length > 0 && !selectedFilterTypes.includes(item.type)) {
+                return false;
+            }
+
+            // 4. Lógica do Filtro de Tags (combinado com Tipo via AND)
             if (selectedFilterTags.length > 0) {
-                // Montamos o nome (maiúsculo) de todas as tags do item
                 const itemTagNames = (item.tags || [])
                     .map(tId => projectTags[tId]?.name)
                     .filter(Boolean);
 
-                // Verifica se o item possui pelo menos uma das tags selecionadas no filtro
                 if (!itemTagNames.some(name => selectedFilterTags.includes(name))) {
                     return false;
                 }
             }
-            return true; // Passou no filtro
+            return true; // Passou em todos os filtros
         });
-    }, [items, visibleProjectIds, selectedFilterTags, projectTags]);
+    }, [items, visibleProjectIds, hiddenItemIds, selectedFilterTypes, selectedFilterTags, projectTags]);
 
     /**
      * Derivação das conexões visíveis no mapa.
@@ -977,6 +1012,123 @@ const App = () => {
             return true;
         });
     }, [connections, visibleProjectIds]);
+
+    /**
+     * Derivação das tags pertencentes apenas aos projetos atualmente visíveis no mapa.
+     * Mantém projectTags completo para gerenciamento/edição, mas exibe no filtro apenas tags de projetos visíveis.
+     */
+    const visibleProjectTags = useMemo(() => {
+        if (!projectTags || visibleProjectIds.length === 0) return {};
+
+        const filtered = {};
+        Object.entries(projectTags).forEach(([tagId, tag]) => {
+            if (tag?._projectId && visibleProjectIds.includes(tag._projectId)) {
+                filtered[tagId] = tag;
+            }
+        });
+        return filtered;
+    }, [projectTags, visibleProjectIds]);
+
+    // Remove automaticamente tags selecionadas no filtro caso o projeto dono deixe de estar visível
+    useEffect(() => {
+        if (selectedFilterTags.length === 0) return;
+        const availableNames = new Set(Object.values(visibleProjectTags).map(t => t.name));
+        setSelectedFilterTags(prev => {
+            const next = prev.filter(name => availableNames.has(name));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [visibleProjectTags]);
+
+    // Remove automaticamente tipos selecionados no filtro caso não existam mais nos projetos visíveis
+    useEffect(() => {
+        if (selectedFilterTypes.length === 0) return;
+        const availableTypes = new Set(visibleProjectMapItems.map(i => i.type));
+        setSelectedFilterTypes(prev => {
+            const next = prev.filter(type => availableTypes.has(type));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [visibleProjectMapItems]);
+
+    // Calcula coordenadas de foco no mapa para Nós, Cabos (ponto médio) e Áreas (centroide)
+    const getItemFocusCoords = useCallback((targetItem) => {
+        if (!targetItem) return null;
+
+        if (targetItem.lat != null && targetItem.lng != null) {
+            return [Number(targetItem.lat), Number(targetItem.lng)];
+        }
+
+        if (targetItem.type === 'CABLE') {
+            const pts = [];
+            const nodeA = items.find(i => i.id === targetItem.fromNode);
+            const nodeB = items.find(i => i.id === targetItem.toNode);
+            if (nodeA?.lat != null && nodeA?.lng != null) pts.push([Number(nodeA.lat), Number(nodeA.lng)]);
+            if (Array.isArray(targetItem.waypoints)) {
+                targetItem.waypoints.forEach(wp => {
+                    if (Array.isArray(wp) && wp.length >= 2) pts.push([Number(wp[0]), Number(wp[1])]);
+                    else if (wp?.lat != null && wp?.lng != null) pts.push([Number(wp.lat), Number(wp.lng)]);
+                });
+            }
+            if (nodeB?.lat != null && nodeB?.lng != null) pts.push([Number(nodeB.lat), Number(nodeB.lng)]);
+            if (pts.length === 0) return null;
+            if (pts.length === 1) return pts[0];
+            // Ponto médio ao longo da polilinha
+            const midIdx = Math.floor((pts.length - 1) / 2);
+            const a = pts[midIdx];
+            const b = pts[Math.min(midIdx + 1, pts.length - 1)];
+            return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        }
+
+        if (targetItem.type === 'AREA' && Array.isArray(targetItem.positions) && targetItem.positions.length > 0) {
+            let sumLat = 0;
+            let sumLng = 0;
+            let count = 0;
+            targetItem.positions.forEach(p => {
+                const lat = Array.isArray(p) ? Number(p[0]) : Number(p?.lat);
+                const lng = Array.isArray(p) ? Number(p[1]) : Number(p?.lng);
+                if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+                    sumLat += lat;
+                    sumLng += lng;
+                    count++;
+                }
+            });
+            if (count > 0) return [sumLat / count, sumLng / count];
+        }
+
+        return null;
+    }, [items]);
+
+    const handleFlyToMapItem = useCallback((targetItem) => {
+        const coords = getItemFocusCoords(targetItem);
+        if (!coords) {
+            openAlert("Sem coordenadas", "Este item não possui localização definida no mapa.");
+            return;
+        }
+        setFlyToCoords({ coords, id_solicitacao: Date.now() });
+    }, [getItemFocusCoords]);
+
+    const toggleItemVisibility = useCallback((itemId) => {
+        setHiddenItemIds(prev => {
+            const next = new Set(prev);
+            if (next.has(itemId)) next.delete(itemId);
+            else next.add(itemId);
+            return next;
+        });
+    }, []);
+
+    const setManyItemsVisibility = useCallback((itemIds, shouldHide) => {
+        setHiddenItemIds(prev => {
+            const next = new Set(prev);
+            itemIds.forEach(id => {
+                if (shouldHide) next.add(id);
+                else next.delete(id);
+            });
+            return next;
+        });
+    }, []);
+
+    const clearHiddenItems = useCallback(() => {
+        setHiddenItemIds(new Set());
+    }, []);
 
     // Função auxiliar: obtém a localização atual do usuário via GPS
     // Retorna { lat, lng } ou null se não conseguir (sem travar a busca)
@@ -1246,6 +1398,7 @@ const App = () => {
 
     // Função para salvar/editar uma única tag diretamente nas configurações do projeto focado
     const handleSaveSingleProjectTag = async (projectId, ownerId, tagId, tagName) => {
+        if (isProjectReadOnly(projectId)) return;
         try {
             const tagRef = doc(db, `artifacts/ftth-production/users/${ownerId}/projects/${projectId}/settings`, 'tags');
 
@@ -1263,6 +1416,7 @@ const App = () => {
 
     // Função para deletar uma tag apagando seu campo no Firestore settings/tags
     const handleDeleteProjectTag = async (projectId, ownerId, tagId, tagName) => {
+        if (isProjectReadOnly(projectId)) return;
         if (!window.confirm(`Tem certeza que deseja excluir a tag "${tagName}"? Ela será removida do catálogo do projeto.`)) return;
 
         try {
@@ -1352,6 +1506,11 @@ const App = () => {
         console.log("9. IDs Finais de Tags Processadas para o BD:", processedTagIds);
         console.log("============================================");
 
+        const extraMeta = {
+            ...(data.specs ? { specs: data.specs } : {}),
+            ...(data.notes ? { notes: data.notes } : {}),
+        };
+
         if (modalConfig.mode === 'NODE') {
             saveItem({
                 id,
@@ -1363,8 +1522,8 @@ const App = () => {
                 color: data.nodeColor,
                 parentId: null,
                 iconType: data.iconType,
-                tags: processedTagIds
-
+                tags: processedTagIds,
+                ...extraMeta,
                 // Nó raiz usa o projeto ativo padrão (saveItem lida com isso se não passarmos _projectId)
             });
         }
@@ -1379,7 +1538,8 @@ const App = () => {
                 fromNode: modalConfig.fromNode.id,
                 toNode: modalConfig.toNode.id,
                 tags: processedTagIds,
-                _projectId: finalProjectId // <--- ALINHADO COM A DECISÃO DE PROJETO (ANTES ESTAVA FORÇANDO O fromNode)
+                _projectId: finalProjectId, // <--- ALINHADO COM A DECISÃO DE PROJETO (ANTES ESTAVA FORÇANDO O fromNode)
+                ...extraMeta,
             });
         }
         else if (modalConfig.mode === 'INTERNAL_DEVICE') {
@@ -1387,17 +1547,17 @@ const App = () => {
             // Equipamentos internos (OLT/DIO) não precisam de Lat/Lng pois herdam do Pai (POP/Caixa)
             if (modalConfig.itemType === 'OLT') {
                 const interfaces = data.manualInterfaces.map((iface, i) => ({ id: Date.now() + i, name: iface.name, portCount: parseInt(iface.portCount) }));
-                persistInternal({ id, type: 'OLT', name: data.name, uplinkCount: parseInt(data.uplinks), interfaces, parentId: modalConfig.parentId, _projectId: finalProjectId });
+                persistInternal({ id, type: 'OLT', name: data.name, uplinkCount: parseInt(data.uplinks), interfaces, parentId: modalConfig.parentId, _projectId: finalProjectId, ...extraMeta });
             } else if (modalConfig.itemType === 'DIO') {
                 const cards = data.manualInterfaces.map((iface, i) => ({ id: Date.now() + i, name: iface.name, portCount: parseInt(iface.portCount) }));
-                persistInternal({ id, type: 'DIO', name: data.name, cards, parentId: modalConfig.parentId, ports: 0, _projectId: finalProjectId });
+                persistInternal({ id, type: 'DIO', name: data.name, cards, parentId: modalConfig.parentId, ports: 0, _projectId: finalProjectId, ...extraMeta });
             } else {
-                persistInternal({ id, type: modalConfig.itemType, name: data.name, ports: parseInt(data.ports), parentId: modalConfig.parentId, _projectId: finalProjectId });
+                persistInternal({ id, type: modalConfig.itemType, name: data.name, ports: parseInt(data.ports), parentId: modalConfig.parentId, _projectId: finalProjectId, ...extraMeta });
             }
         }
         else if (modalConfig.mode === 'SPLITTER') {
             const persistSplitter = modalConfig.onCustomSave || saveItem;
-            persistSplitter({ id, type: 'SPLITTER', name: data.name, ports: parseInt(data.ports) + 1, parentId: modalConfig.parentId, _projectId: finalProjectId });
+            persistSplitter({ id, type: 'SPLITTER', name: data.name, ports: parseInt(data.ports) + 1, parentId: modalConfig.parentId, _projectId: finalProjectId, ...extraMeta });
         }
 
         setModalConfig(null);
@@ -1408,7 +1568,7 @@ const App = () => {
     };
 
     const handleSaveArea = async (data) => {
-        const { name, color, colorOpacity, fillColor, fillOpacity, tags } = data;
+        const { name, color, colorOpacity, fillColor, fillOpacity, tags, specs, notes } = data;
         const finalPositions = areaModalConfig.positions;
 
         const existingArea = items.find(i => i.id === areaModalConfig.id) || {};
@@ -1432,6 +1592,8 @@ const App = () => {
             fillOpacity: fillOpacity,
             positions: finalPositions,
             tags: processedTagIds,
+            specs: specs || null,
+            ...(!areaModalConfig.id && notes ? { notes } : {}),
             _projectId: targetProjectId
         });
 
@@ -2609,7 +2771,8 @@ const App = () => {
         initialUplinks = 4,
         initialInterfaces = null,
         initialTags = [],
-        availableTags = []
+        availableTags = [],
+        initialSpecs = {}
     ) => {
         setEditModalConfig({
             title: t,
@@ -2625,10 +2788,9 @@ const App = () => {
             initialInterfaces: initialInterfaces,
             initialTags: initialTags,
             availableTags: availableTags,
-            // AQUI ESTÁ A CORREÇÃO: Adicionamos 'tags' como 8º argumento
-            onConfirm: (val, col, icon, type, ports, uplinks, interfaces, tags) => {
-                // Passamos 'tags' adiante para o callback 'cb'
-                cb(val, col, icon, type, ports, uplinks, interfaces, tags);
+            initialSpecs: initialSpecs,
+            onConfirm: (val, col, icon, type, ports, uplinks, interfaces, tags, specs) => {
+                cb(val, col, icon, type, ports, uplinks, interfaces, tags, specs);
                 setEditModalConfig(null);
             }
         });
@@ -2882,7 +3044,7 @@ const App = () => {
 
     const renameItem = (id, oldName) => {
         const item = items.find(i => i.id === id);
-        if (!item) return;
+        if (!item || item._readOnly || (item._projectId && isProjectReadOnly(item._projectId))) return;
 
         // REGRA DE OURO: O targetProjectId pertence ao item. Fallback apenas se o item for órfão na UI (raro)
         const targetProjectId = item._projectId || activeProjectId;
@@ -2910,6 +3072,7 @@ const App = () => {
                 fillColor: item.fillColor,
                 fillOpacity: item.fillOpacity,
                 tags: itemTagsList,
+                specs: item.specs || {},
                 positions: item.positions
             });
             return;
@@ -2927,7 +3090,7 @@ const App = () => {
             oldName,                  // 2. Valor Inicial
 
             // 3. CALLBACK
-            async (newName, newColor, newIcon, newType, newPorts, newUplinks, newInterfaces, newTags) => {
+            async (newName, newColor, newIcon, newType, newPorts, newUplinks, newInterfaces, newTags, newSpecs) => {
 
                 const allProjects = [...myProjects, ...sharedProjects];
                 const targetProj = allProjects.find(p => p.id === targetProjectId);
@@ -2939,7 +3102,8 @@ const App = () => {
                 const updatedItem = {
                     ...item, name: newName, color: newColor,
                     ...(newIcon ? { iconType: newIcon } : {}), ...(newType ? { type: newType } : {}),
-                    tags: processedTagIds // <--- As novas tags entram aqui!
+                    tags: processedTagIds,
+                    specs: newSpecs || null,
                 };
 
                 // Salva interfaces/cards da OLT ou DIO
@@ -2984,11 +3148,15 @@ const App = () => {
             item.uplinks || 4,      // 11. initialUplinks
             item.interfaces || item.cards || null, // 12. initialInterfaces
             itemTagsList,             // 13. initialTags (Lista de objetos {id, name})
-            availableTagsList         // 14. availableTags (Lista completa para busca)
+            availableTagsList,        // 14. availableTags (Lista completa para busca)
+            item.specs || {}          // 15. initialSpecs
         );
     };
 
     const deleteItem = (id) => {
+        const targetItem = items.find(i => i.id === id);
+        if (!targetItem || targetItem._readOnly || (targetItem._projectId && isProjectReadOnly(targetItem._projectId))) return;
+
         // 1. VERIFICAÇÃO DE CABOS (Proteção de Topologia)
         // Se houver algum cabo chegando ou saindo deste nó, bloqueia.
         const attachedCables = items.filter(i => i.type === 'CABLE' && (i.fromNode === id || i.toNode === id));
@@ -4508,10 +4676,36 @@ const App = () => {
     }, [isRightDrawerOpen, detailedItem?.id, detailedItem?.type, rightDrawerId]);
 
     const detailCloseGuardRef = useRef(null);
-    const requestDetailTransition = (nextId) => {
+    const reopenExplorerOnDetailCloseRef = useRef({ reopen: false, wasMaximized: false });
+
+    const restoreExplorerIfNeeded = () => {
+        if (reopenExplorerOnDetailCloseRef.current.reopen) {
+            const { wasMaximized } = reopenExplorerOnDetailCloseRef.current;
+            reopenExplorerOnDetailCloseRef.current = { reopen: false, wasMaximized: false };
+            setIsFilterPanelOpen(true);
+            setIsExplorerMaximized(wasMaximized);
+        }
+    };
+
+    const requestDetailTransition = (nextId, onDone) => {
         const proceed = () => {
             setDetailId(nextId);
-            if (!nextId) setPendingConn(null);
+            if (!nextId) {
+                setPendingConn(null);
+                if (!onDone) {
+                    restoreExplorerIfNeeded();
+                } else {
+                    reopenExplorerOnDetailCloseRef.current = { reopen: false, wasMaximized: false };
+                }
+            }
+            if (nextId) {
+                if (isFilterPanelOpen) {
+                    reopenExplorerOnDetailCloseRef.current = { reopen: true, wasMaximized: isExplorerMaximized };
+                    setIsFilterPanelOpen(false);
+                    setIsExplorerMaximized(false);
+                }
+            }
+            if (onDone) onDone();
         };
         if (detailId && detailId !== nextId && detailCloseGuardRef.current) {
             detailCloseGuardRef.current(proceed);
@@ -4520,23 +4714,58 @@ const App = () => {
         }
     };
 
+    const closeExplorerPanel = () => {
+        setIsFilterPanelOpen(false);
+        setIsExplorerMaximized(false);
+    };
+
+    const toggleExplorerPanel = () => {
+        if (isFilterPanelOpen) {
+            closeExplorerPanel();
+            return;
+        }
+        if (detailId) {
+            requestDetailTransition(null, () => setIsFilterPanelOpen(true));
+        } else {
+            setIsFilterPanelOpen(true);
+        }
+    };
+
+    const isAnyRightDockedOpen =
+        (isRightDrawerOpen && !isNodePanelMaximized) ||
+        (isFilterPanelOpen && !isExplorerMaximized);
+
     // Botão Voltar nativo (smartphone/PC) fecha drawers e painéis na ordem LIFO (com guarda de alterações não salvas)
     useBackHandler(isProjectManagerOpen, () => setIsProjectManagerOpen(false));
-    useBackHandler(isFilterPanelOpen, () => setIsFilterPanelOpen(false));
+    useBackHandler(isFilterPanelOpen, () => {
+        if (isExplorerMaximized) {
+            setIsExplorerMaximized(false);
+        } else {
+            closeExplorerPanel();
+        }
+    });
     useBackHandler(isRightDrawerOpen, () => requestDetailTransition(null));
 
-    // Fecha o painel de nó maximizado ao pressionar ESC (quando não houver sub-modal aberto na frente)
+    // Fecha o painel de nó maximizado ou o Explorador ao pressionar ESC (quando não houver sub-modal aberto na frente)
     useEffect(() => {
-        if (!isNodeDrawerOpen || !isNodePanelMaximized) return;
+        if (!(isNodeDrawerOpen && isNodePanelMaximized) && !isFilterPanelOpen) return;
         const handleEsc = (e) => {
             if (hasOpenModals()) return;
             if (e.key === 'Escape') {
-                setIsNodePanelMaximized(false);
+                if (isNodeDrawerOpen && isNodePanelMaximized) {
+                    setIsNodePanelMaximized(false);
+                } else if (isFilterPanelOpen) {
+                    if (isExplorerMaximized) {
+                        setIsExplorerMaximized(false);
+                    } else {
+                        closeExplorerPanel();
+                    }
+                }
             }
         };
         window.addEventListener('keydown', handleEsc);
         return () => window.removeEventListener('keydown', handleEsc);
-    }, [isNodeDrawerOpen, isNodePanelMaximized]);
+    }, [isNodeDrawerOpen, isNodePanelMaximized, isFilterPanelOpen, isExplorerMaximized]);
 
     // --- 1. TELA DE BOOT INICIAL (ESTILO INSTAGRAM — MODO ESCURO FIXO) ---
     if (authLoading || !splashMinTimeElapsed) {
@@ -4678,7 +4907,10 @@ const App = () => {
                 onConfirmRequest={openConfirm}
                 onClose={() => setIsProjectManagerOpen(false)}
                 isDarkMode={isDarkMode}
-                onOpenProjectTags={(project) => setTagManagementProject(project)}
+                onOpenProjectTags={(project) => {
+                    if (!project || isProjectReadOnly(project.id)) return;
+                    setTagManagementProject(project);
+                }}
             />
 
             {/* --- SUB-MODAL DE GERENCIAMENTO DE TAGS POR PROJETO --- */}
@@ -4748,7 +4980,7 @@ const App = () => {
                                 setInteractionMode('SELECT');
                             }}
                             isLeftPanelOpen={isProjectManagerOpen}
-                            isRightPanelOpen={isRightDrawerOpen && !isNodePanelMaximized}
+                            isRightPanelOpen={isAnyRightDockedOpen}
 
                         />
                     </div>
@@ -4759,7 +4991,7 @@ const App = () => {
                     className={`absolute inset-y-0 z-[40] pointer-events-none transition-[left,right] duration-300 ease-in-out ${
                         isProjectManagerOpen ? 'left-0 md:left-[23rem]' : 'left-0'
                     } ${
-                        isRightDrawerOpen && !isNodePanelMaximized ? 'right-0 md:right-[24rem]' : 'right-0'
+                        isAnyRightDockedOpen ? 'right-0 md:right-[24rem]' : 'right-0'
                     }`}
                 >
 
@@ -4932,26 +5164,48 @@ const App = () => {
                         setIsDarkMode={setIsDarkMode}
                         onOpenSettings={() => setIsSettingsOpen(true)}
                         onNewClient={() => setInteractionMode('ADD_CLIENT')}
-                        toggleFilterPanel={() => setIsFilterPanelOpen(!isFilterPanelOpen)}
+                        toggleFilterPanel={toggleExplorerPanel}
                         onManageProjects={() => setIsProjectManagerOpen(prev => !prev)}
                         isProjectManagerOpen={isProjectManagerOpen}
                         pendingNotificationsCount={pendingInvites.length + incomingTransfers.length}
                         isTagFilterOpen={isFilterPanelOpen}
-                        toggleTagFilter={() => setIsFilterPanelOpen(!isFilterPanelOpen)}
-                        activeFilterCount={selectedFilterTags.length}
+                        toggleTagFilter={toggleExplorerPanel}
+                        activeFilterCount={selectedFilterTags.length + selectedFilterTypes.length + hiddenItemIds.size}
                     />
                 )}
 
-                {/* --- COMPONENTE ISOLADO DE FILTRO DE TAGS --- */}
-                <TagsFilterPanel
+                </div>
+
+                {/* --- EXPLORADOR & FILTROS DO MAPA (Painel Lateral Direito no Desktop / Bottom Sheet no Mobile) --- */}
+                <MapExplorerPanel
                     isOpen={isFilterPanelOpen}
-                    onClose={() => setIsFilterPanelOpen(false)}
-                    projectTags={projectTags}
+                    onClose={closeExplorerPanel}
+                    isMaximized={isExplorerMaximized}
+                    onToggleMaximize={setIsExplorerMaximized}
+                    mapItems={visibleProjectMapItems}
+                    projectTags={visibleProjectTags}
+                    selectedFilterTypes={selectedFilterTypes}
+                    setSelectedFilterTypes={setSelectedFilterTypes}
                     selectedFilterTags={selectedFilterTags}
                     setSelectedFilterTags={setSelectedFilterTags}
+                    hiddenItemIds={hiddenItemIds}
+                    onToggleItemVisibility={toggleItemVisibility}
+                    onSetManyItemsVisibility={setManyItemsVisibility}
+                    onClearHiddenItems={clearHiddenItems}
+                    getItemFocusCoords={getItemFocusCoords}
+                    onFlyToItem={handleFlyToMapItem}
+                    onOpenDetails={(id) => {
+                        const targetItem = items.find(i => i.id === id);
+                        if (targetItem?._readOnly) return;
+                        requestDetailTransition(id);
+                    }}
+                    onEditItem={renameItem}
+                    onDeleteItem={deleteItem}
+                    onExportKML={myProjects.length > 0 ? () => {
+                        setKmlExportInitialMode('VISIBLE');
+                        setIsKMLExportModalOpen(true);
+                    } : undefined}
                 />
-
-                </div>
 
                 {/* 5. SETTINGS MODAL (Novo Centralizador) */}
                 {isSettingsOpen && (
@@ -4960,6 +5214,7 @@ const App = () => {
                             isOpen={isSettingsOpen}
                             onClose={() => setIsSettingsOpen(false)}
                             onExportKML={() => {
+                                setKmlExportInitialMode(null);
                                 setIsKMLExportModalOpen(true);
                             }}
                             onImportKML={() => {
@@ -4988,6 +5243,7 @@ const App = () => {
                     - Abre da direita para a esquerda em todas as telas
                     - Em POP/CTO/CEO/Torre no desktop, exibe alça lateral esquerda para maximizar/restaurar lateralmente */}
                 <div
+                    data-map-inset={isRightDrawerOpen && !isNodePanelMaximized ? 'right' : undefined}
                     className={cn(
                         DS.drawer.right,
                         isNodeDrawerOpen && isNodePanelMaximized ? DS.drawer.rightMaximized : DS.drawer.rightDocked,
@@ -5025,6 +5281,7 @@ const App = () => {
                                 close={() => {
                                     setDetailId(null);
                                     setPendingConn(null);
+                                    restoreExplorerIfNeeded();
                                 }}
                                 openAddModal={setModalConfig}
                                 onEditRequest={renameItem}
@@ -5108,12 +5365,14 @@ const App = () => {
                 {/* Renderização do AreaModal (Criar / Editar Área) — RightSubDrawer sempre montado */}
                 <AreaModal
                     isOpen={Boolean(areaModalConfig)}
+                    isEditing={Boolean(areaModalConfig?.id)}
                     initialValue={areaModalConfig?.defaultName}
                     initialColor={areaModalConfig?.color}
                     initialColorOpacity={areaModalConfig?.colorOpacity}
                     initialFillColor={areaModalConfig?.fillColor}
                     initialFillOpacity={areaModalConfig?.fillOpacity}
                     initialTags={areaModalConfig?.tags}
+                    initialSpecs={areaModalConfig?.specs}
                     availableTags={areaModalConfig ? Object.values(projectTags).filter(t => {
                         const targetId = String(areaModalConfig.projectId || activeProjectId || '').trim();
                         const activeId = String(activeProjectId || '').trim();
@@ -5231,12 +5490,19 @@ const App = () => {
                             isOpen={isKMLExportModalOpen}
                             onClose={() => setIsKMLExportModalOpen(false)}
                             projects={myProjects}
-                            onConfirm={async (selectedProjects) => {
+                            allItems={items}
+                            visibleItems={visibleItems}
+                            visibleProjectIds={visibleProjectIds}
+                            selectedFilterTypes={selectedFilterTypes}
+                            selectedFilterTags={selectedFilterTags}
+                            hiddenItemCount={hiddenItemIds.size}
+                            initialMode={kmlExportInitialMode}
+                            onConfirm={async (selectedProjects, exportOptions = {}) => {
                                 setIsKMLExportModalOpen(false);
                                 setIsProcessing(true);
                                 setProcessingMessage(`Gerando KML de ${selectedProjects.length} projeto(s)...`);
                                 try {
-                                    await downloadKML(
+                                    const exportedCount = await downloadKML(
                                         selectedProjects,
                                         {
                                             items,
@@ -5244,9 +5510,19 @@ const App = () => {
                                             allProjects: [...myProjects, ...sharedProjects],
                                             portLabels
                                         },
-                                        signalNames
+                                        signalNames,
+                                        exportOptions
                                     );
-                                    openAlert("Sucesso", `${selectedProjects.length} arquivo(s) KML gerado(s) com sucesso!`);
+                                    if (exportedCount > 0) {
+                                        openAlert(
+                                            "Sucesso",
+                                            exportOptions?.mode === 'VISIBLE'
+                                                ? `${exportedCount} arquivo(s) KML (itens visíveis) gerado(s) com sucesso!`
+                                                : `${exportedCount} arquivo(s) KML gerado(s) com sucesso!`
+                                        );
+                                    } else {
+                                        openAlert("Atenção", "Nenhum item disponível para exportar nos projetos selecionados.");
+                                    }
                                 } catch (e) {
                                     openAlert("Erro", "Falha ao gerar KML. Tente novamente.");
                                 } finally {

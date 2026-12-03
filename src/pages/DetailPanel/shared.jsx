@@ -1484,11 +1484,11 @@ export const CollapsibleGroup = ({
                     </div>
                 </div>
 
-            {!isCollapsed && (
-                <div className="bg-[var(--ds-surface-card)] border-t border-[var(--ds-border-default)]">
-                    {children}
-                </div>
-            )}
+                {!isCollapsed && (
+                    <div className="bg-[var(--ds-surface-card)] border-t border-[var(--ds-border-default)]">
+                        {children}
+                    </div>
+                )}
             </div>
 
             {showBottomDropLine && (
