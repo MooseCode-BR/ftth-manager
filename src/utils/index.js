@@ -665,43 +665,64 @@ export const downloadKML = async (selectedProjects, data, signalConfigs, options
 
 
 // IMPORTAÇÃO KML =================================//
-// Converte cor KML (aabbggrr) para Hex Web (#rrggbb)
+// Converte cor KML (aabbggrr) para Hex Web (#rrggbb) em minúsculas
 const kmlColorToHex = (kmlColor) => {
     if (!kmlColor) return '#000000';
-    let c = kmlColor.trim();
+    let c = kmlColor.trim().replace(/^#/, '');
 
     if (c.length === 8) {
         const blue = c.substring(2, 4);
         const green = c.substring(4, 6);
         const red = c.substring(6, 8);
-        return `#${red}${green}${blue}`;
+        return `#${red}${green}${blue}`.toLowerCase();
     } else if (c.length === 6) {
         const blue = c.substring(0, 2);
         const green = c.substring(2, 4);
         const red = c.substring(4, 6);
-        return `#${red}${green}${blue}`;
+        return `#${red}${green}${blue}`.toLowerCase();
     }
     return '#000000';
 };
 const kmlColorToHexAndOpacity = (kmlColor) => {
     if (!kmlColor) return { hex: '#000000', opacity: 100 };
-    let c = kmlColor.trim();
+    let c = kmlColor.trim().replace(/^#/, '');
     if (c.length === 8) {
         const alphaHex = c.substring(0, 2);
         const blue = c.substring(2, 4);
         const green = c.substring(4, 6);
         const red = c.substring(6, 8);
         return {
-            hex: `#${red}${green}${blue}`,
+            hex: `#${red}${green}${blue}`.toLowerCase(),
             opacity: Math.round(parseInt(alphaHex, 16) / 2.55) || 100
         };
     } else if (c.length === 6) {
         const blue = c.substring(0, 2);
         const green = c.substring(2, 4);
         const red = c.substring(4, 6);
-        return { hex: `#${red}${green}${blue}`, opacity: 100 };
+        return { hex: `#${red}${green}${blue}`.toLowerCase(), opacity: 100 };
     }
     return { hex: '#000000', opacity: 100 };
+};
+
+// Fallback inteligente: infere cor a partir de ícones do Google Earth (query ?color=RRGGBB ou nome do pino)
+const inferColorFromIconHref = (href) => {
+    if (!href) return null;
+    // Google Earth Web usa URLs como .../icon?color=ffffff&id=2000
+    const queryMatch = href.match(/[?&]color=([0-9a-fA-F]{6})\b/);
+    if (queryMatch) {
+        return `#${queryMatch[1].toLowerCase()}`;
+    }
+    const lower = href.toLowerCase();
+    if (lower.includes('wht-') || lower.includes('white')) return '#ffffff';
+    if (lower.includes('ylw-') || lower.includes('yellow')) return '#eab308';
+    if (lower.includes('red-')) return '#ef4444';
+    if (lower.includes('grn-') || lower.includes('green')) return '#22c55e';
+    if (lower.includes('ltblu-') || lower.includes('cyan') || lower.includes('aqua')) return '#06b6d4';
+    if (lower.includes('blu-') || lower.includes('blue')) return '#3b82f6';
+    if (lower.includes('purple')) return '#a855f7';
+    if (lower.includes('pink')) return '#ec4899';
+    if (lower.includes('orange')) return '#f97316';
+    return null;
 };
 // 1. Função que tenta adivinhar o tipo do item pelo nome
 const guessTypeByName = (name) => {
@@ -719,67 +740,138 @@ export const parseKMLImport = (kmlText) => {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(kmlText, "text/xml");
 
-    const styleMap = {};
+    // Helpers resilientes a namespaces (kml:Style, gx:CascadingStyle, kml:id, etc.)
+    const getElementsByLocal = (parent, localName) => {
+        if (!parent) return [];
+        const byNS = parent.getElementsByTagNameNS ? parent.getElementsByTagNameNS('*', localName) : [];
+        if (byNS && byNS.length > 0) return Array.from(byNS);
+        const byTag = parent.getElementsByTagName ? parent.getElementsByTagName(localName) : [];
+        return byTag ? Array.from(byTag) : [];
+    };
+
+    const getFirstByLocal = (parent, localName) => {
+        const list = getElementsByLocal(parent, localName);
+        return list.length > 0 ? list[0] : null;
+    };
+
+    const getElementId = (el) => {
+        if (!el || !el.getAttribute) return null;
+        return (
+            el.getAttribute('id') ||
+            el.getAttribute('kml:id') ||
+            (el.getAttributeNS ? el.getAttributeNS('*', 'id') : null) ||
+            null
+        );
+    };
+
+    const normalizeStyleRef = (url) => {
+        if (!url) return null;
+        const trimmed = url.trim();
+        if (!trimmed) return null;
+        if (trimmed.includes('#')) {
+            return `#${trimmed.split('#').pop().trim()}`;
+        }
+        return `#${trimmed}`;
+    };
+
+    const extractStyleColors = (styleEl) => {
+        if (!styleEl) return {};
+        const lineStyle = getFirstByLocal(styleEl, 'LineStyle');
+        const lineColorRaw = getFirstByLocal(lineStyle, 'color')?.textContent?.trim() || null;
+
+        const iconStyle = getFirstByLocal(styleEl, 'IconStyle');
+        const iconColorRaw = getFirstByLocal(iconStyle, 'color')?.textContent?.trim() || null;
+        const iconHref = getFirstByLocal(iconStyle, 'href')?.textContent?.trim() || null;
+
+        const polyStyle = getFirstByLocal(styleEl, 'PolyStyle');
+        const polyColorRaw = getFirstByLocal(polyStyle, 'color')?.textContent?.trim() || null;
+
+        const iconHex = iconColorRaw
+            ? kmlColorToHex(iconColorRaw)
+            : inferColorFromIconHref(iconHref);
+        const lineHex = lineColorRaw ? kmlColorToHex(lineColorRaw) : null;
+
+        return {
+            iconHex,
+            lineHex,
+            lineColorRaw,
+            polyColorRaw,
+        };
+    };
+
+    const iconStyleMap = {};
+    const lineHexMap = {};
     const polyStyleMap = {};
     const lineStyleMap = {};
 
-    // 1. MAPEAMENTO DE ESTILOS
-    const styles = xmlDoc.getElementsByTagName("Style");
-    for (let i = 0; i < styles.length; i++) {
-        const style = styles[i];
-        const id = style.getAttribute("id");
-        if (id) {
-            // Tenta pegar a cor da linha (Cabos)
-            const lineStyle = style.getElementsByTagName("LineStyle")[0];
-            const lineColor = lineStyle?.getElementsByTagName("color")[0]?.textContent;
+    const registerStyle = (id, colors) => {
+        if (!id || !colors) return;
+        const key = normalizeStyleRef(id);
+        if (!key) return;
+        if (colors.iconHex) iconStyleMap[key] = colors.iconHex;
+        if (colors.lineHex) lineHexMap[key] = colors.lineHex;
+        if (colors.lineColorRaw) lineStyleMap[key] = colors.lineColorRaw;
+        if (colors.polyColorRaw) polyStyleMap[key] = colors.polyColorRaw;
+    };
 
-            // Tenta pegar a cor do ícone (Nós/Caixas)
-            const iconStyle = style.getElementsByTagName("IconStyle")[0];
-            const iconColor = iconStyle?.getElementsByTagName("color")[0]?.textContent;
-
-            // Tenta pegar a cor do polígono (Preenchimento)
-            const polyStyle = style.getElementsByTagName("PolyStyle")[0];
-            const polyColor = polyStyle?.getElementsByTagName("color")[0]?.textContent;
-
-            // Define a cor a ser usada (prioriza a cor do ícone, depois a da linha)
-            const colorToUse = iconColor || lineColor;
-
-            if (colorToUse) {
-                styleMap[`#${id}`] = kmlColorToHex(colorToUse.trim());
-            }
-            if (polyColor) {
-                polyStyleMap[`#${id}`] = polyColor.trim();
-            }
-            if (lineColor) {
-                lineStyleMap[`#${id}`] = lineColor.trim();
+    // 1. MAPEAMENTO DE ESTILOS (<Style> e <gx:CascadingStyle kml:id="...">)
+    const styles = getElementsByLocal(xmlDoc, 'Style');
+    styles.forEach((style) => {
+        let id = getElementId(style);
+        // Google Earth Web envolve <Style> dentro de <gx:CascadingStyle kml:id="...">
+        if (!id && style.parentNode) {
+            const parentLocal = (style.parentNode.localName || style.parentNode.nodeName || '').replace(/^.*:/, '');
+            if (parentLocal === 'CascadingStyle') {
+                id = getElementId(style.parentNode);
             }
         }
-    }
-
-    const styleMaps = xmlDoc.getElementsByTagName("StyleMap");
-    for (let i = 0; i < styleMaps.length; i++) {
-        const sm = styleMaps[i];
-        const id = sm.getAttribute("id");
         if (id) {
-            const pairs = sm.getElementsByTagName("Pair");
-            let targetStyleUrl = null;
-            for (let j = 0; j < pairs.length; j++) {
-                const key = pairs[j].getElementsByTagName("key")[0]?.textContent?.trim();
-                const url = pairs[j].getElementsByTagName("styleUrl")[0]?.textContent?.trim();
-                if (key === 'normal') {
-                    targetStyleUrl = url;
-                    break;
-                }
-            }
-            if (!targetStyleUrl && pairs.length > 0) {
-                targetStyleUrl = pairs[0].getElementsByTagName("styleUrl")[0]?.textContent?.trim();
-            }
-            if (targetStyleUrl) {
-                if (styleMap[targetStyleUrl]) styleMap[`#${id}`] = styleMap[targetStyleUrl];
-                if (polyStyleMap[targetStyleUrl]) polyStyleMap[`#${id}`] = polyStyleMap[targetStyleUrl];
-                if (lineStyleMap[targetStyleUrl]) lineStyleMap[`#${id}`] = lineStyleMap[targetStyleUrl];
+            registerStyle(id, extractStyleColors(style));
+        }
+    });
+
+    // 1b. MAPEAMENTO DE <StyleMap> (suporta referências encadeadas e <Style> inline dentro de <Pair>)
+    const styleMaps = getElementsByLocal(xmlDoc, 'StyleMap');
+    const pendingStyleMapLinks = [];
+
+    styleMaps.forEach((sm) => {
+        const id = getElementId(sm);
+        if (!id) return;
+
+        const pairs = getElementsByLocal(sm, 'Pair');
+        let chosenPair = null;
+        for (let j = 0; j < pairs.length; j++) {
+            const key = getFirstByLocal(pairs[j], 'key')?.textContent?.trim();
+            if (key === 'normal') {
+                chosenPair = pairs[j];
+                break;
             }
         }
+        if (!chosenPair && pairs.length > 0) {
+            chosenPair = pairs[0];
+        }
+        if (!chosenPair) return;
+
+        const inlinePairStyle = getFirstByLocal(chosenPair, 'Style');
+        if (inlinePairStyle) {
+            registerStyle(id, extractStyleColors(inlinePairStyle));
+        }
+
+        const rawUrl = getFirstByLocal(chosenPair, 'styleUrl')?.textContent?.trim();
+        const targetKey = normalizeStyleRef(rawUrl);
+        if (targetKey) {
+            pendingStyleMapLinks.push({ idKey: normalizeStyleRef(id), targetKey });
+        }
+    });
+
+    // Resolve referências StyleMap -> Style / StyleMap -> StyleMap (até 3 passagens)
+    for (let pass = 0; pass < 3; pass++) {
+        pendingStyleMapLinks.forEach(({ idKey, targetKey }) => {
+            if (!iconStyleMap[idKey] && iconStyleMap[targetKey]) iconStyleMap[idKey] = iconStyleMap[targetKey];
+            if (!lineHexMap[idKey] && lineHexMap[targetKey]) lineHexMap[idKey] = lineHexMap[targetKey];
+            if (!polyStyleMap[idKey] && polyStyleMap[targetKey]) polyStyleMap[idKey] = polyStyleMap[targetKey];
+            if (!lineStyleMap[idKey] && lineStyleMap[targetKey]) lineStyleMap[idKey] = lineStyleMap[targetKey];
+        });
     }
 
     // 2. TRAVESSIA RECURSIVA OTIMIZADA (Sem lógica de pastas)
@@ -788,17 +880,14 @@ export const parseKMLImport = (kmlText) => {
     const rawAreas = [];
 
     const getTextByTagName = (parent, tagName) => {
-        let nodes = parent.getElementsByTagName(tagName);
-        if (nodes.length === 0) nodes = parent.getElementsByTagNameNS("*", tagName);
-        if (nodes.length === 0) {
-            // Tenta achar ignorando prefixos manualmente caso o parser falhe
-            const children = parent.children;
-            for (let i = 0; i < children.length; i++) {
-                const childName = (children[i].localName || children[i].nodeName || '').replace(/^.*:/, '').toLowerCase();
-                if (childName === tagName.toLowerCase()) return children[i].textContent;
-            }
+        const first = getFirstByLocal(parent, tagName);
+        if (first) return first.textContent || '';
+        const children = parent.children || [];
+        for (let i = 0; i < children.length; i++) {
+            const childName = (children[i].localName || children[i].nodeName || '').replace(/^.*:/, '').toLowerCase();
+            if (childName === tagName.toLowerCase()) return children[i].textContent || '';
         }
-        return nodes.length > 0 ? nodes[0].textContent : "";
+        return "";
     };
 
     // O processPlacemark agora recebe as pastas (tags) onde ele se encontra
@@ -815,62 +904,58 @@ export const parseKMLImport = (kmlText) => {
                 .replace(/<\/?(b|i|u|strong|em|span|font|table|tr|td|th|tbody|thead)\b[^>]*>/gi, '')
         ).trim();
 
-        let itemColor = null;
-        const styleUrl = getTextByTagName(p, "styleUrl").trim();
-        if (styleUrl && styleMap[styleUrl]) {
-            itemColor = styleMap[styleUrl];
-        }
+        const styleUrl = normalizeStyleRef(getTextByTagName(p, "styleUrl"));
+        // Nunca mistura LineStyle em nós nem IconStyle em cabos:
+        // na especificação KML 2.2, <color> omitido em IconStyle ou LineStyle significa branco (#ffffff)
+        let nodeColor = (styleUrl && iconStyleMap[styleUrl]) || null;
+        let cableColor = (styleUrl && lineHexMap[styleUrl]) || null;
 
-        const inlineStyle = p.getElementsByTagName("Style")[0];
+        const inlineStyle = getFirstByLocal(p, "Style");
         if (inlineStyle) {
-            const inlineLineColor = inlineStyle.getElementsByTagName("LineStyle")[0]?.getElementsByTagName("color")[0]?.textContent;
-            const inlineIconColor = inlineStyle.getElementsByTagName("IconStyle")[0]?.getElementsByTagName("color")[0]?.textContent;
-
-            const colorToUse = inlineIconColor || inlineLineColor;
-            if (colorToUse) {
-                itemColor = kmlColorToHex(colorToUse.trim());
-            }
+            const inlineColors = extractStyleColors(inlineStyle);
+            if (inlineColors.iconHex) nodeColor = inlineColors.iconHex;
+            if (inlineColors.lineHex) cableColor = inlineColors.lineHex;
         }
 
-        const point = p.getElementsByTagName("Point")[0];
-        const line = p.getElementsByTagName("LineString")[0];
+        const point = getFirstByLocal(p, "Point");
+        const line = getFirstByLocal(p, "LineString");
 
         if (point) {
-            const coords = point.getElementsByTagName("coordinates")[0]?.textContent;
+            const coords = getFirstByLocal(point, "coordinates")?.textContent;
             if (coords) {
                 const [lng, lat] = coords.trim().split(',').map(parseFloat);
                 if (!isNaN(lat) && !isNaN(lng)) {
-                    rawPoints.push({ name, lat, lng, color: itemColor, notes: description, tempTags: currentTags });
+                    rawPoints.push({ name, lat, lng, color: nodeColor, notes: description, tempTags: currentTags });
                 }
             }
         }
         else if (line) {
-            const coordsStr = line.getElementsByTagName("coordinates")[0]?.textContent;
+            const coordsStr = getFirstByLocal(line, "coordinates")?.textContent;
             if (coordsStr) {
                 const points = coordsStr.trim().split(/\s+/).map(pair => {
                     const [lng, lat] = pair.split(',').map(parseFloat);
                     return { lat, lng };
-                }).filter(p => !isNaN(p.lat));
+                }).filter(pt => !isNaN(pt.lat));
 
                 if (points.length > 1) {
-                    rawLines.push({ name, points, color: itemColor, notes: description, tempTags: currentTags });
+                    rawLines.push({ name, points, color: cableColor, notes: description, tempTags: currentTags });
                 }
             }
         }
         else {
-            const polygon = p.getElementsByTagName("Polygon")[0];
+            const polygon = getFirstByLocal(p, "Polygon");
             if (polygon) {
-                const coordString = polygon.getElementsByTagName("coordinates")[0]?.textContent;
+                const coordString = getFirstByLocal(polygon, "coordinates")?.textContent;
                 if (coordString) {
                     const points = coordString.trim().split(/\s+/).map(c => {
                         const [lng, lat] = c.split(',').map(Number);
                         return { lat, lng };
-                    }).filter(p => !isNaN(p.lat) && !isNaN(p.lng));
+                    }).filter(pt => !isNaN(pt.lat) && !isNaN(pt.lng));
 
                     if (points.length >= 3) {
-                        let fillColor = itemColor || '#3b82f6';
+                        let fillColor = cableColor || nodeColor || '#3b82f6';
                         let fillOpacity = 40;
-                        let outlineColor = itemColor || '#3b82f6';
+                        let outlineColor = cableColor || nodeColor || '#3b82f6';
                         let colorOpacity = 100;
 
                         // Check if we mapped PolyStyle and LineStyle specifically
@@ -886,23 +971,16 @@ export const parseKMLImport = (kmlText) => {
                         }
 
                         if (inlineStyle) {
-                            const polyStyle = inlineStyle.getElementsByTagName("PolyStyle")[0];
-                            if (polyStyle) {
-                                const polyColor = polyStyle.getElementsByTagName("color")[0]?.textContent;
-                                if (polyColor) {
-                                    const polyRes = kmlColorToHexAndOpacity(polyColor);
-                                    fillColor = polyRes.hex;
-                                    fillOpacity = polyRes.opacity;
-                                }
+                            const inlineColors = extractStyleColors(inlineStyle);
+                            if (inlineColors.polyColorRaw) {
+                                const polyRes = kmlColorToHexAndOpacity(inlineColors.polyColorRaw);
+                                fillColor = polyRes.hex;
+                                fillOpacity = polyRes.opacity;
                             }
-                            const lineStyle = inlineStyle.getElementsByTagName("LineStyle")[0];
-                            if (lineStyle) {
-                                const lineColor = lineStyle.getElementsByTagName("color")[0]?.textContent;
-                                if (lineColor) {
-                                    const lineRes = kmlColorToHexAndOpacity(lineColor);
-                                    outlineColor = lineRes.hex;
-                                    colorOpacity = lineRes.opacity;
-                                }
+                            if (inlineColors.lineColorRaw) {
+                                const lineRes = kmlColorToHexAndOpacity(inlineColors.lineColorRaw);
+                                outlineColor = lineRes.hex;
+                                colorOpacity = lineRes.opacity;
                             }
                         }
 
@@ -1001,7 +1079,8 @@ export const parseKMLImport = (kmlText) => {
             toNode: nodeB ? nodeB.id : null,
             ports: 12,
             waypoints: line.points.slice(1, -1),
-            color: line.color || '#000000',
+            // Na especificação KML 2.2, cabos sem <color> em <LineStyle> têm cor padrão branca (#ffffff)
+            color: line.color || '#ffffff',
             _startCoords: startPt,
             _endCoords: endPt,
             notes: line.notes,

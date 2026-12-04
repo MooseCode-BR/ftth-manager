@@ -329,9 +329,11 @@ const App = () => {
     const [notesModalConfig, setNotesModalConfig] = useState(null);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-    // Estados para Tela de Carregamento Global
+    // Estados para Tela de Carregamento Global (Restauração .zip, Importação KML, Exportação)
     const [isProcessing, setIsProcessing] = useState(false);
     const [processingMessage, setProcessingMessage] = useState('');
+    const [processingProgress, setProcessingProgress] = useState(null); // 0..100 ou null
+    const isImportingKmlRef = useRef(false);
 
     // Estado para controlar o foco automático após o carregamento
     const [pendingFocusProjectId, setPendingFocusProjectId] = useState(null);
@@ -1309,6 +1311,7 @@ const App = () => {
                     await restoreFromBackup(file, projectOwner, novoProjetoRef.id, (status, percent) => {
                         console.log(status);
                         setProcessingMessage(status);
+                        if (typeof percent === 'number') setProcessingProgress(percent);
                     });
 
                     openAlert("Sucesso", `Projeto ${newProjectName} restaurado com sucesso! O sistema será recarregado.`);
@@ -1319,6 +1322,7 @@ const App = () => {
                 } finally {
                     setIsProcessing(false);
                     setProcessingMessage("");
+                    setProcessingProgress(null);
                     event.target.value = '';
                 }
             }
@@ -1903,21 +1907,25 @@ const App = () => {
     };
 
     // --- FUNÇÕES DE DELEÇÃO E RENOMEAR ---
-    const performDeleteProject = async (id) => {
+    const performDeleteProject = async (id, onProgress) => {
         const uid = user.uid;
         const projectPath = `artifacts/ftth-production/users/${uid}/projects/${id}`;
 
         const subCollections = [
-            'items',
-            'connections',
-            'settings'
+            { name: 'items', label: 'itens e fotos', startPct: 5, endPct: 55 },
+            { name: 'connections', label: 'conexões', startPct: 55, endPct: 78 },
+            { name: 'settings', label: 'configurações', startPct: 78, endPct: 90 },
         ];
 
-        const deleteCollection = async (colName) => {
+        const deleteCollection = async ({ name: colName, label, startPct, endPct }) => {
+            onProgress?.(`Carregando ${label}...`, startPct);
             const colRef = collection(db, `${projectPath}/${colName}`);
             const snapshot = await getDocs(colRef);
 
-            if (snapshot.empty) return;
+            if (snapshot.empty) {
+                onProgress?.(`Removendo ${label}...`, endPct);
+                return;
+            }
 
             const docs = snapshot.docs;
             const CHUNK_SIZE = 400;
@@ -1925,6 +1933,9 @@ const App = () => {
             for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
                 const batch = writeBatch(db);
                 const chunk = docs.slice(i, i + CHUNK_SIZE);
+                const doneCount = Math.min(i + chunk.length, docs.length);
+                const pct = Math.round(startPct + (doneCount / docs.length) * (endPct - startPct));
+                onProgress?.(`Removendo ${label} (${doneCount}/${docs.length})...`, pct);
 
                 // --- NOVO: Deletar imagens do Storage se for a coleção de itens ---
                 if (colName === 'items') {
@@ -1966,10 +1977,11 @@ const App = () => {
             }
         };
 
-        for (const colName of subCollections) {
-            await deleteCollection(colName);
+        for (const col of subCollections) {
+            await deleteCollection(col);
         }
 
+        onProgress?.('Removendo convites e registro do projeto...', 95);
         const finalBatch = writeBatch(db);
         const projectRef = doc(db, `artifacts/ftth-production/users/${uid}/projects`, id);
         finalBatch.delete(projectRef);
@@ -1981,6 +1993,7 @@ const App = () => {
         });
 
         await finalBatch.commit();
+        onProgress?.('Exclusão concluída!', 100);
 
         if (activeProjectId === id) {
             setActiveProjectId(null);
@@ -2033,10 +2046,16 @@ const App = () => {
             requireTextMatch: projectName, // <-- Trava de segurança ativada com o nome do projeto
             onClose: () => setConfirmConfig(null),
             onConfirm: async () => {
+                setConfirmConfig(null);
                 setIsLoading(true);
+                setIsProcessing(true);
+                setProcessingProgress(5);
+                setProcessingMessage(`Excluindo projeto "${projectName}"...`);
                 try {
-                    // Usando a sua função nativa que já apaga as coleções e imagens corretamente!
-                    await performDeleteProject(id);
+                    await performDeleteProject(id, (msg, pct) => {
+                        setProcessingMessage(`${projectName}: ${msg}`);
+                        setProcessingProgress(pct);
+                    });
                     openAlert("Sucesso", "Projeto excluído.");
                 } catch (error) {
                     console.error("Erro ao deletar projeto:", error);
@@ -2046,6 +2065,9 @@ const App = () => {
                         openAlert("Erro", "Falha ao excluir projeto.");
                     }
                 } finally {
+                    setIsProcessing(false);
+                    setProcessingMessage('');
+                    setProcessingProgress(null);
                     setIsLoading(false);
                 }
             }
@@ -2061,17 +2083,31 @@ const App = () => {
             requireTextMatch: "Excluir projetos", // <-- Trava de segurança coletiva ativada
             onClose: () => setConfirmConfig(null),
             onConfirm: async () => {
+                setConfirmConfig(null);
                 setIsLoading(true);
+                setIsProcessing(true);
+                setProcessingProgress(2);
+                setProcessingMessage(`Excluindo ${ids.length} projeto(s)...`);
                 try {
-                    // Executa a sua deleção nativa para cada projeto selecionado
-                    for (const id of ids) {
-                        await performDeleteProject(id);
+                    const total = ids.length;
+                    for (let idx = 0; idx < total; idx++) {
+                        const id = ids[idx];
+                        const proj = [...myProjects, ...sharedProjects].find(p => p.id === id);
+                        const label = proj?.name || `Projeto ${idx + 1}`;
+                        await performDeleteProject(id, (msg, innerPct) => {
+                            const overallPct = Math.round(((idx + innerPct / 100) / total) * 100);
+                            setProcessingProgress(Math.max(2, Math.min(100, overallPct)));
+                            setProcessingMessage(`(${idx + 1}/${total}) ${label}: ${msg}`);
+                        });
                     }
                     openAlert("Sucesso", `${ids.length} projetos excluídos.`);
                 } catch (error) {
                     console.error(error);
                     openAlert("Erro", "Falha ao excluir alguns projetos em massa.");
                 } finally {
+                    setIsProcessing(false);
+                    setProcessingMessage('');
+                    setProcessingProgress(null);
                     setIsLoading(false);
                 }
             }
@@ -3204,11 +3240,22 @@ const App = () => {
         }
 
         // 3. SE PASSOU NAS VERIFICAÇÕES, CONFIRMA A EXCLUSÃO
-        openConfirm("Remover Item", "Tem certeza que deseja excluir este item permanentemente?", () => {
-            deleteItemDB(id);
-            // A função deleteItemDB já cuida de limpar conexões internas órfãs,
-            // garantindo que não sobrarão cabos externos quebrados.
-            if (detailId === id) setDetailId(null);
+        openConfirm("Remover Item", "Tem certeza que deseja excluir este item permanentemente?", async () => {
+            if (internalIds.length > 0) {
+                setIsProcessing(true);
+                setProcessingProgress(null);
+                setProcessingMessage(`Excluindo "${targetItem.name || 'item'}" e ${internalIds.length} item(ns) interno(s)...`);
+            }
+            try {
+                await deleteItemDB(id);
+                if (detailId === id) setDetailId(null);
+            } finally {
+                if (internalIds.length > 0) {
+                    setIsProcessing(false);
+                    setProcessingMessage('');
+                    setProcessingProgress(null);
+                }
+            }
         });
     };
 
@@ -3558,6 +3605,9 @@ const App = () => {
         if (!user || !photosToDelete || photosToDelete.length === 0) return;
 
         openConfirm("Excluir Fotos", `Tem a certeza que deseja apagar ${photosToDelete.length} fotos?`, async () => {
+            setIsProcessing(true);
+            setProcessingProgress(5);
+            setProcessingMessage(`Excluindo 0 de ${photosToDelete.length} fotos...`);
             try {
                 // --- FUNÇÃO AUXILIAR DE SEGURANÇA ---
                 const safeDeleteFromStorage = async (path) => {
@@ -3575,19 +3625,24 @@ const App = () => {
                     }
                 };
 
-                // 1. Apagar do Storage (Loop em todas as selecionadas)
-                await Promise.all(photosToDelete.map(async (photo) => {
-                    // Espera apagar a original E a miniatura antes de passar para a próxima fase
+                // 1. Apagar do Storage com progresso real
+                let deletedPhotosCount = 0;
+                const totalPhotos = photosToDelete.length;
+                for (const photo of photosToDelete) {
                     await safeDeleteFromStorage(photo.path);
                     await safeDeleteFromStorage(photo.thumbnailPath);
-                }));
+                    deletedPhotosCount++;
+                    const pct = Math.min(92, Math.round((deletedPhotosCount / totalPhotos) * 90));
+                    setProcessingProgress(pct);
+                    setProcessingMessage(`Excluindo fotos (${deletedPhotosCount} de ${totalPhotos})...`);
+                }
 
                 // 2. Apagar referências do Banco de Dados
-                // Criamos um Set com os IDs que vamos apagar para facilitar a filtragem
+                setProcessingProgress(95);
+                setProcessingMessage('Atualizando registro do item...');
                 const idsToDelete = new Set(photosToDelete.map(p => p.id));
 
                 const currentPhotos = item.photos || [];
-                // Mantém apenas as fotos que NÃO estão na lista de exclusão
                 const updatedPhotos = currentPhotos.filter(p => !idsToDelete.has(p.id));
 
                 const updatedItem = { ...item, photos: updatedPhotos };
@@ -3595,11 +3650,16 @@ const App = () => {
                 await saveItem(updatedItem);
                 setPhotoModalData(updatedItem); // Atualiza o modal aberto
 
+                setProcessingProgress(100);
                 openAlert("Sucesso", "Fotos excluídas com sucesso.");
 
             } catch (error) {
                 console.error("Erro na exclusão em massa:", error);
                 openAlert("Erro", "Falha ao excluir algumas imagens.");
+            } finally {
+                setIsProcessing(false);
+                setProcessingMessage('');
+                setProcessingProgress(null);
             }
         });
     };
@@ -4396,10 +4456,18 @@ const App = () => {
         proceedToConfiguration(finalBatch); // Segue o fluxo
     };
 
-    // Passo 3: Salva tudo no banco após correções
+    // Passo 3: Salva tudo no banco após correções (com tela bloqueante e barra de progresso)
     const saveImportedData = async (fixes) => {
-        if (!fixConnectionsData) return;
+        if (!fixConnectionsData || isImportingKmlRef.current) return;
+        isImportingKmlRef.current = true;
+
+        const batchToProcess = fixConnectionsData;
+        // Fecha o modal de correções imediatamente e bloqueia toda a interface com a barra de progresso
+        setFixConnectionsData(null);
         setIsLoading(true);
+        setIsProcessing(true);
+        setProcessingProgress(5);
+        setProcessingMessage('Preparando itens e conexões do KML...');
 
         // Identifica quais cabos o usuário marcou para excluir
         // Se alguma ponta (A ou B) estiver marcada como DELETE, deletamos o cabo inteiro
@@ -4408,7 +4476,7 @@ const App = () => {
             .map(f => f.cableId);
 
         // Filtra a lista, removendo os cabos excluídos (mantemos como let ou array mutável para podermos adicionar os Endpoints)
-        const itemsToSave = fixConnectionsData.filter(item => !cablesToDelete.includes(item.id));
+        const itemsToSave = batchToProcess.filter(item => !cablesToDelete.includes(item.id));
 
         // --- LÓGICA DE CRIAÇÃO DE ENDPOINTS ---
         // Conta quantos endpoints precisamos criar para gerar a nomenclatura (x/y)
@@ -4530,6 +4598,10 @@ const App = () => {
 
 
         try {
+            const totalItems = itemsToSave.length;
+            setProcessingProgress(12);
+            setProcessingMessage(`Salvando 0 de ${totalItems} itens...`);
+
             let count = 0;
             for (const item of itemsToSave) {
                 delete item._startCoords;
@@ -4537,6 +4609,9 @@ const App = () => {
 
                 await saveItem(item);
                 count++;
+                const pct = totalItems > 0 ? Math.min(100, 12 + Math.round((count / totalItems) * 88)) : 100;
+                setProcessingProgress(pct);
+                setProcessingMessage(`Importando itens (${count} de ${totalItems})...`);
             }
 
             const deletedCount = cablesToDelete.length > 0 ? [...new Set(cablesToDelete)].length : 0;
@@ -4545,23 +4620,27 @@ const App = () => {
             if (deletedCount > 0) msg += ` (${deletedCount} cabos ignorados).`;
             if (totalEndpoints > 0) msg += ` Foram criados ${totalEndpoints} nós de "Fim de Cabo".`;
 
-            // PASSO 1: Desmonta o modal pesado de correções PRIMEIRO
-            setFixConnectionsData(null);
+            setProcessingProgress(100);
+            setProcessingMessage('Importação concluída!');
 
-            // PASSO 2: Dá um micro-respiro para o React processar a desmontagem e atualizar o mapa,
-            // e só então tira o loading e mostra o alerta final.
             setTimeout(() => {
+                setIsProcessing(false);
+                setProcessingMessage('');
+                setProcessingProgress(null);
                 setIsLoading(false);
+                isImportingKmlRef.current = false;
                 openAlert("Importação Concluída", msg);
-            }, 100);
+            }, 250);
 
         } catch (error) {
             console.error(error);
-            setFixConnectionsData(null);
+            setIsProcessing(false);
+            setProcessingMessage('');
+            setProcessingProgress(null);
             setIsLoading(false);
+            isImportingKmlRef.current = false;
             openAlert("Erro", "Falha ao salvar itens.");
         }
-        // OBS: Removemos o bloco 'finally', pois gerenciamos os estados manualmente acima.
     };
 
     // EFEITO: Monitora se existe um foco pendente E se os itens chegaram (TRABALHA EM CONJUNTO COM handleFocusProject)
@@ -5320,13 +5399,45 @@ const App = () => {
                 <input type="file" ref={backupInputRef} style={{ display: 'none' }} onChange={handleRestore} accept=".ftth,.json" />
                 <input type="file" accept=".kml,.xml" ref={fileInputRef} style={{ display: 'none' }} onChange={handleFileImport} />
 
-                {/* TELA DE CARREGAMENTO GLOBAL */}
+                {/* TELA DE CARREGAMENTO GLOBAL BLOQUEANTE (Restauração .zip, Importação KML, Exportação) */}
                 {isProcessing && (
-                    <div className="processing-overlay">
-                        <div className="processing-box flex flex-col items-center justify-center p-6 text-center">
-                            <LoadingFiber size={150} className="mb-4" />
-                            <h3 className="processing-title">Processando</h3>
-                            <p className="processing-text">{processingMessage}</p>
+                    <div
+                        className="fixed inset-0 z-[99999] bg-[var(--ds-surface-overlay)] backdrop-blur-md flex items-center justify-center p-6 pointer-events-auto select-none"
+                        onClick={(e) => e.stopPropagation()}
+                        role="status"
+                        aria-live="polite"
+                        aria-busy="true"
+                    >
+                        <div className={cn(DS.modal.container, 'max-w-sm text-center animate-in zoom-in-95 duration-200')}>
+                            <div className={DS.card.accentBar} />
+                            <div className="p-6 sm:p-7 flex flex-col items-center">
+                                <div className="mb-4 flex items-center justify-center">
+                                    <LoadingFiber size={110} />
+                                </div>
+                                <h3 className={cn(DS.text.brandTitle, 'text-lg sm:text-xl')}>
+                                    Processando
+                                </h3>
+                                <p className={cn(DS.text.muted, 'mt-2 min-h-[1.25rem]')}>
+                                    {processingMessage || 'Aguarde, concluindo operação...'}
+                                </p>
+
+                                {processingProgress !== null && (
+                                    <div className="w-full mt-4">
+                                        <div className="w-full h-2 bg-[var(--ds-surface-subtle)] border border-[var(--ds-border-default)] rounded-full overflow-hidden">
+                                            <div
+                                                className="h-full bg-[var(--ds-brand-primary)] rounded-full transition-all duration-200 ease-out"
+                                                style={{ width: `${Math.max(4, Math.min(100, processingProgress))}%` }}
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between mt-2 text-[11px] font-mono">
+                                            <span className="text-[var(--ds-text-muted)]">Não feche o app</span>
+                                            <span className="font-bold text-[var(--ds-text-accent)]">
+                                                {Math.round(processingProgress)}%
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 )}
