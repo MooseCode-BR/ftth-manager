@@ -61,20 +61,18 @@ const FixConnectionsModal = ({ items, onClose, onConfirm }) => {
     };
 
     const handleConfirm = () => {
-        // 1. Ativa o modo de carregamento visual
+        if (isSaving) return;
+        // 1. Bloqueia cliques duplicados imediatamente
         setIsSaving(true);
 
-        // 2. Usa o setTimeout para permitir que o React desenhe o spinner
-        setTimeout(() => {
-            const fixes = issues.map((issue) => ({
-                cableId: issue.cableId,
-                side: issue.side,
-                nodeId: issue.selectedNodeId,
-                // Passamos a coordenada junto para que a função pai possa criar o Node OBJECT no local exato!
-                coords: issue.coords
-            }));
-            onConfirm(fixes);
-        }, 100);
+        const fixes = issues.map((issue) => ({
+            cableId: issue.cableId,
+            side: issue.side,
+            nodeId: issue.selectedNodeId,
+            // Passamos a coordenada junto para que a função pai possa criar o Node OBJECT no local exato!
+            coords: issue.coords
+        }));
+        onConfirm(fixes);
     };
 
     // --- RENDERIZAÇÃO ---
@@ -87,7 +85,14 @@ const FixConnectionsModal = ({ items, onClose, onConfirm }) => {
                     <CheckCircle className="success-icon" />
                     <h2 className="success-title">Conexões Perfeitas!</h2>
                     <p className="success-message">Nenhum cabo desconectado encontrado.</p>
-                    <button onClick={() => onConfirm([])} className="btn-continue">Continuar</button>
+                    <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={handleConfirm}
+                        className="btn-continue disabled:opacity-60 disabled:pointer-events-none"
+                    >
+                        {isSaving ? 'Iniciando importação...' : 'Continuar'}
+                    </button>
                 </div>
             </div>
         );
